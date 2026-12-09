@@ -124,6 +124,9 @@ atc-claude-kanban --no-update-check
 
 # Print the version and exit (also -v)
 atc-claude-kanban --version
+
+# Show the options and exit (also -h)
+atc-claude-kanban --help
 ```
 
 Then open your browser to `http://localhost:3541` and watch your Claude Code tasks in real time.

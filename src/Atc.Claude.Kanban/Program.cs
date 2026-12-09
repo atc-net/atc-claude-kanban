@@ -23,6 +23,12 @@ public static class Program
                 Environment.GetEnvironmentVariable("CLAUDE_DIR"),
                 Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)));
 
+        if (options.ShowHelp)
+        {
+            System.Console.WriteLine(GetHelpText());
+            return 0;
+        }
+
         if (options.ShowVersion)
         {
             System.Console.WriteLine(GetDisplayVersion());
@@ -31,7 +37,7 @@ public static class Program
 
         if (options.Error is not null)
         {
-            WriteError(options.Error, hint: null);
+            WriteError(options.Error, "Use --help to see the options.");
             return 1;
         }
 
@@ -71,6 +77,7 @@ public static class Program
             ClaudeDir = defaultClaudeDir,
             NoUpdateCheck = false,
             ShowVersion = false,
+            ShowHelp = false,
         };
 
         var i = 0;
@@ -99,6 +106,10 @@ public static class Program
 
                 case "--no-update-check":
                     options = options with { NoUpdateCheck = true };
+                    break;
+
+                case "-h" or "--help":
+                    options = options with { ShowHelp = true };
                     break;
 
                 case "-v" or "--version":
@@ -166,6 +177,29 @@ public static class Program
         => typeof(Program).Assembly
             .GetCustomAttribute<AssemblyInformationalVersionAttribute>()
             ?.InformationalVersion.Split('+')[0] ?? "dev";
+
+    /// <summary>
+    /// Gets the text shown by <c>-h</c> and <c>--help</c>: the tool and its version, the options and the
+    /// environment variable that turns the update check off.
+    /// </summary>
+    /// <returns>The help text.</returns>
+    internal static string GetHelpText()
+        => $"""
+            atc-claude-kanban {GetDisplayVersion()}
+
+            Usage: atc-claude-kanban [options]
+
+            Options:
+              --port <number>    Port to listen on (default: 3541, or the next free port)
+              --dir <folder>     Claude directory to watch (default: ~/.claude)
+              --open             Open the dashboard in the browser
+              --no-update-check  Skip the NuGet update check on startup
+              -v, --version      Print the version and exit
+              -h, --help         Show the options and exit
+
+            Environment variables:
+              ATC_CLAUDE_KANBAN_NO_UPDATE_CHECK=1  Skip the NuGet update check on startup
+            """;
 
     /// <summary>
     /// Resolves the default ~/.claude data directory used when no <c>--dir</c> flag is given.

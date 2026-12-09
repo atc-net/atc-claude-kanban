@@ -137,4 +137,47 @@ public sealed class ProgramTests
         // Assert
         error.Should().Be("--port " + port.ToString(CultureInfo.InvariantCulture) + " is already in use.");
     }
+
+    [Theory]
+    [InlineData("-h")]
+    [InlineData("--help")]
+    public void ParseArguments_ShowsTheHelp_ForHelpOption(string option)
+    {
+        // Act
+        var options = Program.ParseArguments(["--port", "8080", option], Home);
+
+        // Assert
+        options.ShowHelp.Should().BeTrue();
+        options.Error.Should().BeNull();
+    }
+
+    [Fact]
+    public void GetHelpText_ListsTheToolTheOptionsAndTheVariable()
+    {
+        // Act
+        var help = Program.GetHelpText();
+
+        // Assert
+        help.Should().StartWith("atc-claude-kanban " + Program.GetDisplayVersion());
+        help.Should().Contain("--port <number>");
+        help.Should().Contain("--dir <folder>");
+        help.Should().Contain("--open");
+        help.Should().Contain("--no-update-check");
+        help.Should().Contain("-v, --version");
+        help.Should().Contain("-h, --help");
+        help.Should().Contain("ATC_CLAUDE_KANBAN_NO_UPDATE_CHECK=1");
+    }
+
+    [Theory]
+    [InlineData("-h")]
+    [InlineData("--help")]
+    public void Main_ShowsTheHelpAndExitsWithZero_WithoutStartingTheDashboard(
+        string option)
+    {
+        // Act
+        var exitCode = Program.Main([option]);
+
+        // Assert
+        exitCode.Should().Be(0);
+    }
 }
