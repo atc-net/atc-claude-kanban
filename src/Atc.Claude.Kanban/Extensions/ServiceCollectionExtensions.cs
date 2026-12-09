@@ -59,14 +59,17 @@ public static class ServiceCollectionExtensions
     }
 
     /// <summary>
-    /// Registers the background update check service unless suppressed by environment.
+    /// Registers the background update check service unless the environment turns it off:
+    /// <c>ATC_CLAUDE_KANBAN_NO_UPDATE_CHECK</c> or <c>CI</c> set to <c>1</c> or <c>true</c>.
     /// </summary>
     /// <param name="services">The service collection.</param>
     /// <returns>The service collection for chaining.</returns>
     public static IServiceCollection AddUpdateCheckService(
         this IServiceCollection services)
     {
-        if (IsUpdateCheckSuppressed())
+        if (CliUpdateCheckHelper.IsUpdateCheckDisabled(
+                Environment.GetEnvironmentVariable,
+                UpdateCheckService.OptOutEnvironmentVariable))
         {
             return services;
         }
@@ -74,9 +77,10 @@ public static class ServiceCollectionExtensions
         services.AddHttpClient();
 
         services.AddSingleton<IHostedService>(sp => new UpdateCheckService(
-            sp.GetRequiredService<IHttpClientFactory>().CreateClient("UpdateCheck"),
+            new NugetFeedClient(sp.GetRequiredService<IHttpClientFactory>().CreateClient("UpdateCheck")),
+            CliHelper.GetCurrentVersion(),
+            AnsiConsole.Console,
             sp.GetRequiredService<SseClientManager>(),
-            sp.GetRequiredService<JsonSerializerOptions>(),
             sp.GetRequiredService<ILogger<UpdateCheckService>>()));
 
         return services;
@@ -111,16 +115,4 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<SessionActivityService>(),
             sp.GetRequiredService<SubagentService>()));
     }
-
-    private static bool IsUpdateCheckSuppressed()
-        => string.Equals(
-               Environment.GetEnvironmentVariable("ATC_NO_UPDATE_CHECK"),
-               "1",
-               StringComparison.Ordinal)
-           || IsRunningInCi();
-
-    private static bool IsRunningInCi()
-        => !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CI"))
-        || !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("TF_BUILD"))
-        || !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("GITHUB_ACTIONS"));
 }

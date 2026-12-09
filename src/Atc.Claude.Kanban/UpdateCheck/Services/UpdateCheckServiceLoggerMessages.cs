@@ -13,28 +13,10 @@ public sealed partial class UpdateCheckService
     private partial void LogUpdateCheckStarted();
 
     [LoggerMessage(
-        EventId = LoggingEventIdConstants.UpdateCheckCacheHit,
-        Level = LogLevel.Debug,
-        Message = "Update check cache is fresh (last check: {LastCheck}), skipping NuGet query.")]
-    private partial void LogUpdateCheckCacheHit(DateTimeOffset lastCheck);
-
-    [LoggerMessage(
         EventId = LoggingEventIdConstants.UpdateAvailable,
         Level = LogLevel.Debug,
         Message = "Update available: {CurrentVersion} -> {LatestVersion}.")]
     private partial void LogUpdateAvailable(string currentVersion, string latestVersion);
-
-    [LoggerMessage(
-        EventId = LoggingEventIdConstants.UpdateSucceeded,
-        Level = LogLevel.Debug,
-        Message = "Auto-update to {LatestVersion} succeeded.")]
-    private partial void LogUpdateSucceeded(string latestVersion);
-
-    [LoggerMessage(
-        EventId = LoggingEventIdConstants.UpdateFailed,
-        Level = LogLevel.Warning,
-        Message = "Auto-update failed or timed out.")]
-    private partial void LogUpdateFailed(Exception exception);
 
     [LoggerMessage(
         EventId = LoggingEventIdConstants.UpdateCheckFailed,
