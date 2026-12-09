@@ -7,8 +7,10 @@ public static class Program
 {
     private const int DefaultPort = 3541;
     private const int MaxPortAttempts = 10;
+    private const int MinPort = 1;
+    private const int MaxPort = 65535;
 
-    public static void Main(string[] args)
+    public static int Main(string[] args)
     {
         ArgumentNullException.ThrowIfNull(args);
 
@@ -24,12 +26,23 @@ public static class Program
         if (options.ShowVersion)
         {
             System.Console.WriteLine(GetDisplayVersion());
-            return;
+            return 0;
+        }
+
+        if (options.Error is not null)
+        {
+            WriteError(options.Error, hint: null);
+            return 1;
         }
 
         if (options.ExplicitPort)
         {
-            EnsurePortAvailable(options.Port);
+            var portError = GetPortInUseError(options.Port);
+            if (portError is not null)
+            {
+                WriteError(portError, "Release the port or omit --port to auto-select.");
+                return 1;
+            }
         }
         else
         {
@@ -37,6 +50,7 @@ public static class Program
         }
 
         RunServer(options, args);
+        return 0;
     }
 
     /// <summary>
@@ -49,64 +63,98 @@ public static class Program
         string[] args,
         string defaultClaudeDir)
     {
-        var port = DefaultPort;
-        var explicitPort = false;
-        var openBrowser = false;
-        var noUpdateCheck = false;
-        var showVersion = false;
-        var claudeDir = defaultClaudeDir;
+        var options = new CliOptions
+        {
+            Port = DefaultPort,
+            ExplicitPort = false,
+            OpenBrowser = false,
+            ClaudeDir = defaultClaudeDir,
+            NoUpdateCheck = false,
+            ShowVersion = false,
+        };
 
         var i = 0;
         while (i < args.Length)
         {
-            switch (args[i])
+            var arg = args[i];
+            switch (arg)
             {
-                case "--port" when i + 1 < args.Length:
-                    if (int.TryParse(args[i + 1], out var parsedPort))
-                    {
-                        port = parsedPort;
-                        explicitPort = true;
-                    }
+                case "--port" or "--dir" when !HasValue(args, i):
+                    options = WithError(options, $"{arg} must have a value.");
+                    break;
 
-                    i += 2;
+                case "--port":
+                    i++;
+                    options = WithPort(options, args[i]);
+                    break;
+
+                case "--dir":
+                    i++;
+                    options = options with { ClaudeDir = args[i] };
                     break;
 
                 case "--open":
-                    openBrowser = true;
-                    i++;
-                    break;
-
-                case "--dir" when i + 1 < args.Length:
-                    claudeDir = args[i + 1];
-                    i += 2;
+                    options = options with { OpenBrowser = true };
                     break;
 
                 case "--no-update-check":
-                    noUpdateCheck = true;
-                    i++;
+                    options = options with { NoUpdateCheck = true };
                     break;
 
-                case "-v":
-                case "--version":
-                    showVersion = true;
-                    i++;
+                case "-v" or "--version":
+                    options = options with { ShowVersion = true };
                     break;
 
                 default:
-                    i++;
+                    // Left to the web host
                     break;
             }
+
+            i++;
         }
 
-        return new CliOptions
+        return options;
+    }
+
+    private static CliOptions WithPort(
+        CliOptions options,
+        string value)
+        => int.TryParse(value, out var port) && port is >= MinPort and <= MaxPort
+            ? options with { Port = port, ExplicitPort = true }
+            : WithError(options, "--port must be a number between 1 and 65535.");
+
+    /// <summary>
+    /// Keeps the first error, so the message is about the first wrong option on the command line.
+    /// </summary>
+    private static CliOptions WithError(
+        CliOptions options,
+        string error)
+        => options.Error is null
+            ? options with { Error = error }
+            : options;
+
+    /// <summary>
+    /// Tells whether an explicit <c>--port</c> is already in use.
+    /// </summary>
+    /// <param name="port">The port given with <c>--port</c>.</param>
+    /// <returns>The error to show when the port is in use; otherwise <see langword="null"/>.</returns>
+    internal static string? GetPortInUseError(int port)
+    {
+        try
         {
-            Port = port,
-            ExplicitPort = explicitPort,
-            OpenBrowser = openBrowser,
-            ClaudeDir = claudeDir,
-            NoUpdateCheck = noUpdateCheck,
-            ShowVersion = showVersion,
-        };
+            using var listener = new TcpListener(
+                System.Net.IPAddress.Loopback,
+                port);
+
+            listener.Start();
+            listener.Stop();
+
+            return null;
+        }
+        catch (SocketException)
+        {
+            return $"--port {port.ToString(CultureInfo.InvariantCulture)} is already in use.";
+        }
     }
 
     /// <summary>
@@ -144,25 +192,29 @@ public static class Program
         return Path.Combine(homeDirectory, ".claude");
     }
 
-    private static void EnsurePortAvailable(int port)
-    {
-        try
-        {
-            using var listener = new TcpListener(
-                System.Net.IPAddress.Loopback,
-                port);
+    /// <summary>
+    /// Tells whether the option at <paramref name="index"/> is followed by a value: an argument that is
+    /// not another option (a negative number counts as a value, so <c>--port -1</c> is refused as out of range).
+    /// </summary>
+    private static bool HasValue(
+        string[] args,
+        int index)
+        => index + 1 < args.Length &&
+           (!args[index + 1].StartsWith('-') || int.TryParse(args[index + 1], out _));
 
-            listener.Start();
-            listener.Stop();
-        }
-        catch (SocketException)
+    private static void WriteError(
+        string message,
+        string? hint)
+    {
+        System.Console.WriteLine();
+        System.Console.WriteLine($"  \e[31m\u2717\e[0m  \e[97m{message}\e[0m");
+
+        if (hint is not null)
         {
-            System.Console.WriteLine();
-            System.Console.WriteLine($"  \e[31m\u2717\e[0m  \e[97mPort {port}\e[0m \e[90mis already in use.\e[0m");
-            System.Console.WriteLine($"     \e[90mRelease the port or omit\e[0m \e[97m--port\e[0m \e[90mto auto-select.\e[0m");
-            System.Console.WriteLine();
-            Environment.Exit(1);
+            System.Console.WriteLine($"     \e[90m{hint}\e[0m");
         }
+
+        System.Console.WriteLine();
     }
 
     private static int FindAvailablePort(int startPort)
