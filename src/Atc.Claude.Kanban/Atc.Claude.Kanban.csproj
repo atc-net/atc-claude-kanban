@@ -25,7 +25,7 @@
 
   <ItemGroup>
     <PackageReference Include="Atc" Version="4.6.0" />
-    <PackageReference Include="Atc.Console.Spectre" Version="4.1.0" />
+    <PackageReference Include="Atc.Console.Spectre" Version="4.1.1" />
     <PackageReference Include="Atc.Rest.MinimalApi" Version="3.2.0" />
     <PackageReference Include="Microsoft.Extensions.FileProviders.Embedded" Version="10.0.16" />
   </ItemGroup>
