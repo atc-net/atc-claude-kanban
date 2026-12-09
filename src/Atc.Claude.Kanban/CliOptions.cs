@@ -34,4 +34,10 @@ internal sealed record CliOptions
     /// Gets a value indicating whether to print the version and exit (<c>-v</c> or <c>--version</c>).
     /// </summary>
     public required bool ShowVersion { get; init; }
+
+    /// <summary>
+    /// Gets the error for the first argument that could not be parsed, or <see langword="null"/> when there is none.
+    /// The message names the option as it is typed, for example <c>--port must have a value.</c>
+    /// </summary>
+    public string? Error { get; init; }
 }

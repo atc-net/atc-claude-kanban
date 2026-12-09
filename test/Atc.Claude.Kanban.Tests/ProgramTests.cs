@@ -82,4 +82,59 @@ public sealed class ProgramTests
         version.Should().NotContain("+");
         version.Should().StartWith(typeof(Program).Assembly.GetName().Version!.ToString(3));
     }
+
+    [Theory]
+    [InlineData("--port", "--port must have a value.")]
+    [InlineData("--port --open", "--port must have a value.")]
+    [InlineData("--port abc", "--port must be a number between 1 and 65535.")]
+    [InlineData("--port 0", "--port must be a number between 1 and 65535.")]
+    [InlineData("--port 65536", "--port must be a number between 1 and 65535.")]
+    [InlineData("--port -1", "--port must be a number between 1 and 65535.")]
+    [InlineData("--dir", "--dir must have a value.")]
+    [InlineData("--dir --open", "--dir must have a value.")]
+    [InlineData("--port abc --dir", "--port must be a number between 1 and 65535.")]
+    public void ParseArguments_NamesTheOption_WhenItsValueIsWrong(
+        string commandLine,
+        string expectedError)
+    {
+        // Arrange
+        ArgumentNullException.ThrowIfNull(commandLine);
+
+        // Act
+        var options = Program.ParseArguments(commandLine.Split(' '), Home);
+
+        // Assert
+        options.Error.Should().Be(expectedError);
+    }
+
+    [Fact]
+    public void ParseArguments_HasNoError_ForValidOptions()
+    {
+        // Act
+        var options = Program.ParseArguments(
+            ["--port", "65535", "--dir", "/data/claude", "--open", "--no-update-check"],
+            Home);
+
+        // Assert
+        options.Error.Should().BeNull();
+        options.Port.Should().Be(65535);
+        options.ExplicitPort.Should().BeTrue();
+        options.ClaudeDir.Should().Be("/data/claude");
+        options.NoUpdateCheck.Should().BeTrue();
+    }
+
+    [Fact]
+    public void GetPortInUseError_NamesThePortOption_WhenThePortIsInUse()
+    {
+        // Arrange
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+
+        // Act
+        var error = Program.GetPortInUseError(port);
+
+        // Assert
+        error.Should().Be("--port " + port.ToString(CultureInfo.InvariantCulture) + " is already in use.");
+    }
 }
