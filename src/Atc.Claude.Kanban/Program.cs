@@ -26,19 +26,19 @@ public static class Program
         if (options.ShowHelp)
         {
             System.Console.WriteLine(GetHelpText());
-            return 0;
+            return ConsoleExitStatusCodes.Success;
         }
 
         if (options.ShowVersion)
         {
             System.Console.WriteLine(GetDisplayVersion());
-            return 0;
+            return ConsoleExitStatusCodes.Success;
         }
 
         if (options.Error is not null)
         {
             WriteError(options.Error, "Use --help to see the options.");
-            return 1;
+            return ConsoleExitStatusCodes.Failure;
         }
 
         if (options.ExplicitPort)
@@ -47,7 +47,7 @@ public static class Program
             if (portError is not null)
             {
                 WriteError(portError, "Release the port or omit --port to auto-select.");
-                return 1;
+                return ConsoleExitStatusCodes.Failure;
             }
         }
         else
@@ -56,7 +56,7 @@ public static class Program
         }
 
         RunServer(options, args);
-        return 0;
+        return ConsoleExitStatusCodes.Success;
     }
 
     /// <summary>
