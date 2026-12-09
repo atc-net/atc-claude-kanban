@@ -53,6 +53,7 @@ internal static class TaskNotificationParser
         ArgumentNullException.ThrowIfNull(info);
 
         var parts = new List<string>(3);
+
         if (info.SubagentTokens is { } tokens)
         {
             parts.Add(FormatTokens(tokens) + " tok");

@@ -41,6 +41,7 @@ public sealed class ToolStatsService
         }
 
         DateTime lastModifiedUtc;
+
         try
         {
             lastModifiedUtc = File.GetLastWriteTimeUtc(jsonlPath);
@@ -59,6 +60,7 @@ public sealed class ToolStatsService
         }
 
         string content;
+
         try
         {
             content = await File.ReadAllTextAsync(jsonlPath, cancellationToken);
@@ -87,6 +89,7 @@ public sealed class ToolStatsService
             }
 
             JsonDocument doc;
+
             try
             {
                 doc = JsonDocument.Parse(line);
@@ -229,6 +232,7 @@ public sealed class ToolStatsService
         if (promptId is not null)
         {
             state.PromptOutputBytes[promptId] = state.PromptOutputBytes.GetValueOrDefault(promptId) + raw.Length;
+
             if (info.IsSkill)
             {
                 if (!state.SkillPromptIds.TryGetValue(promptId, out var names))
@@ -273,6 +277,7 @@ public sealed class ToolStatsService
         }
 
         var parts = new List<string>();
+
         foreach (var item in contentEl.EnumerateArray())
         {
             if (item.TryGetProperty("text", out var textEl) &&
@@ -339,6 +344,7 @@ public sealed class ToolStatsService
         foreach (var (promptId, skillNames) in state.SkillPromptIds)
         {
             var turnBytes = state.PromptOutputBytes.GetValueOrDefault(promptId);
+
             foreach (var name in skillNames)
             {
                 if (state.ToolMap.TryGetValue(name, out var accumulator))
@@ -357,6 +363,7 @@ public sealed class ToolStatsService
         var totalFailed = 0;
         var totalRejected = 0;
         long totalOutputBytes = 0;
+
         foreach (var stats in toolMap.Values)
         {
             totalCalls += stats.Count;
@@ -366,6 +373,7 @@ public sealed class ToolStatsService
         }
 
         var tools = new List<ToolStat>(toolMap.Count);
+
         foreach (var (name, stats) in toolMap)
         {
             var impact = totalOutputBytes > 0

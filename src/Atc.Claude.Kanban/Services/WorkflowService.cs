@@ -154,6 +154,7 @@ public sealed class WorkflowService
         var subagents = await subagentService.GetSubagentsForSessionAsync(script.OwnerSessionId, cancellationToken);
 
         var agents = new List<WorkflowAgentInfo>();
+
         foreach (var agent in subagents)
         {
             if (!string.Equals(agent.WorkflowRunId, workflowId, StringComparison.Ordinal))
@@ -178,6 +179,7 @@ public sealed class WorkflowService
 
         var startedCount = journal.Values.Count(entry => entry.Started);
         var doneCount = journal.Values.Count(entry => entry.Done);
+
         if (startedCount == 0)
         {
             // No journal on disk — fall back to what the transcripts themselves show.
@@ -202,6 +204,7 @@ public sealed class WorkflowService
         string workflowId)
     {
         DateTime? stoppedAt = null;
+
         foreach (var agent in subagents)
         {
             if (string.Equals(agent.WorkflowRunId, workflowId, StringComparison.Ordinal) &&
@@ -458,6 +461,7 @@ public sealed class WorkflowService
                 }
 
                 var sessionId = Path.GetFileName(sessionDir);
+
                 foreach (var file in Directory.GetFiles(scriptsDir, "*.js"))
                 {
                     var entry = BuildEntry(file, sessionId);
@@ -490,6 +494,7 @@ public sealed class WorkflowService
         string sessionId)
     {
         DateTime modifiedAt;
+
         try
         {
             modifiedAt = File.GetLastWriteTimeUtc(file);

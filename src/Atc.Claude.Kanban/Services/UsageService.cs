@@ -56,6 +56,7 @@ public sealed class UsageService
 
         long totalTokens = 0;
         double totalCost = 0;
+
         foreach (var row in rows)
         {
             totalTokens += row.TotalTokens;

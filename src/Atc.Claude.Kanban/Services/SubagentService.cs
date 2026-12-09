@@ -327,6 +327,7 @@ public sealed class SubagentService
         }
 
         var count = 0;
+
         foreach (var block in contentEl.EnumerateArray())
         {
             if (block.TryGetProperty("type", out var blockTypeEl) &&
@@ -367,6 +368,7 @@ public sealed class SubagentService
         try
         {
             using var reader = new StreamReader(filePath);
+
             for (var i = 0; i < 10; i++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -643,6 +645,7 @@ public sealed class SubagentService
     private static string? FlattenResultInput(JsonElement inputElement)
     {
         var parts = new List<string>();
+
         foreach (var field in inputElement.EnumerateObject())
         {
             var value = field.Value.ValueKind switch
@@ -688,6 +691,7 @@ public sealed class SubagentService
         }
 
         var parts = new List<string>();
+
         foreach (var block in contentElement.EnumerateArray())
         {
             if (!block.TryGetProperty("type", out var blockType) ||
@@ -733,6 +737,7 @@ public sealed class SubagentService
         try
         {
             var digest = BuildAgentMaps(sessionJsonlPath);
+
             foreach (var agent in subagents)
             {
                 if (digest.Names.TryGetValue(agent.AgentId, out var name))
@@ -793,6 +798,7 @@ public sealed class SubagentService
 
         var names = new Dictionary<string, string>(StringComparer.Ordinal);
         var descriptions = new Dictionary<string, string>(StringComparer.Ordinal);
+
         foreach (var (toolUseId, agentId) in agentIdByToolUseId)
         {
             if (nameByToolUseId.TryGetValue(toolUseId, out var name))
@@ -807,6 +813,7 @@ public sealed class SubagentService
         }
 
         var stoppedAgentIds = new HashSet<string>(killedAgentIds, StringComparer.Ordinal);
+
         foreach (var toolUseId in rejectedToolUseIds)
         {
             if (agentIdByToolUseId.TryGetValue(toolUseId, out var agentId))

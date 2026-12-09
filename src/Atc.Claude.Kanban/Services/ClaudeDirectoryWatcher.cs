@@ -260,6 +260,7 @@ public sealed partial class ClaudeDirectoryWatcher : BackgroundService
     private void InvalidateSessionCache(string? sessionId)
     {
         cache.Remove("projects");
+
         for (var i = 1; i <= 100; i++)
         {
             cache.Remove($"sessions:{i}");

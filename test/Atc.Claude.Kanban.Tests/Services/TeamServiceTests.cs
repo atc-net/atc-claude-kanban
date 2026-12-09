@@ -20,6 +20,7 @@ public sealed class TeamServiceTests : IDisposable
     public void Dispose()
     {
         cache.Dispose();
+
         if (Directory.Exists(tempDir))
         {
             Directory.Delete(tempDir, recursive: true);

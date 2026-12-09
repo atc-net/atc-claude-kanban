@@ -48,6 +48,7 @@ public sealed class TaskTimelineService
 
         var scan = scans.GetOrAdd(jsonlPath, _ => new TranscriptScan());
         await scan.Gate.WaitAsync(cancellationToken);
+
         try
         {
             await AdvanceAsync(jsonlPath, scan, cancellationToken);
@@ -147,6 +148,7 @@ public sealed class TaskTimelineService
         Dictionary<string, TaskHistory> histories)
     {
         var consumed = 0;
+
         while (true)
         {
             var newline = region[consumed..].IndexOf((byte)'\n');
@@ -308,6 +310,7 @@ public sealed class TaskTimelineService
             DateTime timestamp)
         {
             var isOpen = Segments.Count > 0 && Segments[^1].End is null;
+
             if (string.Equals(status, "in_progress", StringComparison.Ordinal))
             {
                 if (!isOpen)

@@ -494,6 +494,7 @@ public sealed class SessionService
                 }
 
                 DateTime lastWriteUtc;
+
                 try
                 {
                     lastWriteUtc = File.GetLastWriteTimeUtc(jsonlFile);
@@ -608,12 +609,14 @@ public sealed class SessionService
 
         // For team sessions, look up the lead session's metadata
         SessionIndex? leadIndex = null;
+
         if (teamConfig?.LeadSessionId is not null)
         {
             sessionIndexes.TryGetValue(teamConfig.LeadSessionId, out leadIndex);
         }
 
         SessionInfo session;
+
         if (taskFiles.Length == 0)
         {
             var slug = index?.Slug ?? leadIndex?.Slug ?? sessionId;
@@ -971,6 +974,7 @@ public sealed class SessionService
             fileLength = new FileInfo(jsonlFile).Length;
 
             using var reader = new StreamReader(jsonlFile);
+
             for (var i = 0; i < 250; i++)
             {
                 var line = await reader.ReadLineAsync(cancellationToken);
@@ -995,6 +999,7 @@ public sealed class SessionService
             var (tailCwd, tailBranch, tailGoal, sawGoal) = await TryReadTailMetadataAsync(jsonlFile, fileLength, cancellationToken);
             latestCwd = tailCwd ?? latestCwd;
             gitBranch = tailBranch ?? gitBranch;
+
             if (sawGoal)
             {
                 goal = tailGoal;
@@ -1401,6 +1406,7 @@ public sealed class SessionService
         CancellationToken cancellationToken)
     {
         DateTime changedUtc;
+
         try
         {
             changedUtc = Directory.GetLastWriteTimeUtc(prefixDir);
@@ -1441,6 +1447,7 @@ public sealed class SessionService
 
             var owns = string.Equals(teamConfig.LeadSessionId, sessionId, StringComparison.Ordinal);
             var bridged = false;
+
             if (!owns && IsSessionNamedTeam(teamConfig) && HasGhostLead(teamConfig))
             {
                 liveSessions ??= await LoadLiveSessionsAsync(cancellationToken);
@@ -1521,6 +1528,7 @@ public sealed class SessionService
         CancellationToken cancellationToken)
     {
         var byId = new Dictionary<string, SessionInfo>(StringComparer.Ordinal);
+
         foreach (var session in sessions)
         {
             byId[session.Id] = session;
@@ -1542,6 +1550,7 @@ public sealed class SessionService
 
             var owner = ResolveOwnerCard(session, prefix, teamConfig, byId);
             var bridged = false;
+
             if (owner is null && IsSessionNamedTeam(teamConfig))
             {
                 liveSessions ??= await LoadLiveSessionsAsync(cancellationToken);
@@ -1653,6 +1662,7 @@ public sealed class SessionService
         owner.InProgress = selfTeam.InProgress;
         owner.Completed = selfTeam.Completed;
         owner.Progress = selfTeam.Progress;
+
         if (selfTeam.PeakTaskCount > owner.PeakTaskCount)
         {
             owner.PeakTaskCount = selfTeam.PeakTaskCount;
@@ -1687,6 +1697,7 @@ public sealed class SessionService
         // excludes background sessions that legitimately own a task list.
         string? best = null;
         var bestDelta = long.MaxValue;
+
         foreach (var live in liveSessions)
         {
             if (live.SessionId is null ||

@@ -51,7 +51,7 @@
 
   <!-- Shared code analyzers used for all projects in the solution -->
   <ItemGroup Label="Code Analyzers">
-    <PackageReference Include="Atc.Analyzer" Version="0.1.23" PrivateAssets="All" />
+    <PackageReference Include="Atc.Analyzer" Version="0.2.0" PrivateAssets="All" />
     <PackageReference Include="AsyncFixer" Version="2.1.0" PrivateAssets="All" />
     <PackageReference Include="Asyncify" Version="0.9.7" PrivateAssets="All" />
     <PackageReference Include="Meziantou.Analyzer" Version="3.0.317" PrivateAssets="All" />
