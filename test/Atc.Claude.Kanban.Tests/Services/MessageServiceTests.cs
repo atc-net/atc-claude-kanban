@@ -187,6 +187,7 @@ public sealed class MessageServiceTests : IDisposable
         Directory.CreateDirectory(projectDir);
 
         var lines = new List<string>();
+
         for (var i = 0; i < 20; i++)
         {
             lines.Add(JsonSerializer.Serialize(new

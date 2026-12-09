@@ -93,6 +93,7 @@ internal static class StartupBanner
         System.Console.WriteLine();
 
         const int atcStartLine = 2;
+
         for (var i = 0; i < logoLines.Length; i++)
         {
             var atcIndex = i - atcStartLine;
@@ -137,15 +138,18 @@ internal static class StartupBanner
     private static int[][] RasterizeDotGrid()
     {
         var grid = new int[DotsTall][];
+
         for (var dotY = 0; dotY < DotsTall; dotY++)
         {
             grid[dotY] = new int[DotsWide];
+
             for (var dotX = 0; dotX < DotsWide; dotX++)
             {
                 var svgX = (dotX + 0.5) / DotsWide * SvgWidth;
                 var svgY = (dotY + 0.5) / DotsTall * SvgHeight;
 
                 grid[dotY][dotX] = -1;
+
                 for (var shape = 0; shape < AllShapes.Length; shape++)
                 {
                     if (IsInsideConvexPolygon(svgX, svgY, AllShapes[shape]))
@@ -223,6 +227,7 @@ internal static class StartupBanner
                 }
 
                 pattern |= BrailleBit(dx, dy);
+
                 if (shapeIndex <= 1)
                 {
                     leftCount++;

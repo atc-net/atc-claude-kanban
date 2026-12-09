@@ -113,6 +113,7 @@ public sealed class SessionServiceTests : IDisposable
     {
         // Arrange
         var cancellationToken = TestContext.Current.CancellationToken;
+
         for (var i = 0; i < 5; i++)
         {
             var sessionDir = Path.Combine(tempDir, "tasks", $"session-{i}");
@@ -316,6 +317,7 @@ public sealed class SessionServiceTests : IDisposable
         Directory.CreateDirectory(projectDir);
 
         var builder = new System.Text.StringBuilder();
+
         for (var i = 0; i < 400; i++)
         {
             builder.AppendLine(JsonSerializer.Serialize(new { type = "user", cwd = "/repo", slug = "s", message = new { role = "user", content = $"filler line {i} with padding to grow the file well beyond the tail-read window" } }));
@@ -375,6 +377,7 @@ public sealed class SessionServiceTests : IDisposable
             cancellationToken);
 
         var builder = new System.Text.StringBuilder();
+
         for (var i = 0; i < 400; i++)
         {
             builder.AppendLine(JsonSerializer.Serialize(new { type = "user", cwd = "/repo", gitBranch = "feature/old", message = new { role = "user", content = $"filler line {i} with padding to grow the file well beyond the tail-read window" } }));
@@ -736,6 +739,7 @@ public sealed class SessionServiceTests : IDisposable
 
         await WriteSessionJsonlAsync(ownerId, "Resumed Owner", cancellationToken);
         await WriteLiveSessionAsync("4343", ownerId, cwd, startedAt: 3_000_000, cancellationToken);
+
         for (var i = 1; i <= staleTaskCount; i++)
         {
             await WriteTaskAsync("session-44444444", i.ToString(CultureInfo.InvariantCulture), "completed", cancellationToken);
@@ -830,6 +834,7 @@ public sealed class SessionServiceTests : IDisposable
         // Assert
         sessions.Should().NotContain(s => s.Id == "session-66666666");
         var owner = sessions.Should().ContainSingle(s => s.Id == ownerId).Subject;
+
         if (expectSuperseded)
         {
             owner.TaskCount.Should().Be(0);

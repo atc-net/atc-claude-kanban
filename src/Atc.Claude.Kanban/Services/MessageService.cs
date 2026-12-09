@@ -124,6 +124,7 @@ public sealed class MessageService
     {
         // Check cache with mtime validation
         DateTime currentLastModifiedUtc;
+
         try
         {
             currentLastModifiedUtc = File.GetLastWriteTimeUtc(jsonlPath);
@@ -244,6 +245,7 @@ public sealed class MessageService
             }
 
             JsonDocument? doc;
+
             try
             {
                 doc = JsonDocument.Parse(line);
@@ -396,6 +398,7 @@ public sealed class MessageService
         }
 
         var count = 0;
+
         foreach (var part in contentEl.EnumerateArray())
         {
             if (part.TryGetProperty("type", out var typeEl) &&
@@ -423,9 +426,11 @@ public sealed class MessageService
         }
 
         var answers = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+
         foreach (var answer in answersEl.EnumerateObject())
         {
             var labels = new List<string>();
+
             if (answer.Value.ValueKind == JsonValueKind.Array)
             {
                 foreach (var item in answer.Value.EnumerateArray())
@@ -466,6 +471,7 @@ public sealed class MessageService
         }
 
         var questions = new List<AnswerQuestion>();
+
         foreach (var questionEl in questionsEl.EnumerateArray())
         {
             if (questionEl.ValueKind != JsonValueKind.Object)
@@ -474,10 +480,12 @@ public sealed class MessageService
             }
 
             List<AnswerOption>? options = null;
+
             if (questionEl.TryGetProperty("options", out var optionsEl) &&
                 optionsEl.ValueKind == JsonValueKind.Array)
             {
                 options = new List<AnswerOption>();
+
                 foreach (var optionEl in optionsEl.EnumerateArray())
                 {
                     if (optionEl.ValueKind != JsonValueKind.Object)
@@ -521,6 +529,7 @@ public sealed class MessageService
         }
 
         var parts = new List<string>();
+
         foreach (var part in contentEl.EnumerateArray())
         {
             if (part.TryGetProperty("text", out var textEl) &&
@@ -680,6 +689,7 @@ public sealed class MessageService
     private static List<MessageImage> ExtractUserImages(JsonElement root)
     {
         var images = new List<MessageImage>();
+
         if (!root.TryGetProperty("message", out var msgEl) ||
             !msgEl.TryGetProperty("content", out var contentEl) ||
             contentEl.ValueKind != JsonValueKind.Array)
@@ -688,6 +698,7 @@ public sealed class MessageService
         }
 
         var index = 0;
+
         foreach (var block in contentEl.EnumerateArray())
         {
             if (block.TryGetProperty("type", out var typeEl) &&
@@ -839,6 +850,7 @@ public sealed class MessageService
         }
 
         var textParts = new List<string>();
+
         foreach (var block in contentEl.EnumerateArray())
         {
             if (block.TryGetProperty("type", out var bt) &&
@@ -1081,12 +1093,14 @@ public sealed class MessageService
         var toolInput = ExtractToolInput(block);
 
         string? toolResult = null;
+
         if (toolUseId is not null && toolResults.TryGetValue(toolUseId, out var result))
         {
             toolResult = Truncate(result, ToolResultTruncateLength);
         }
 
         AnswerPayload? answerPayload = null;
+
         if (toolUseId is not null &&
             string.Equals(toolName, "AskUserQuestion", StringComparison.Ordinal))
         {
@@ -1096,6 +1110,7 @@ public sealed class MessageService
         var displayText = BuildToolDisplayText(toolName, toolInput);
 
         var imageCount = 0;
+
         if (toolUseId is not null)
         {
             toolResultImageCounts.TryGetValue(toolUseId, out imageCount);
@@ -1127,6 +1142,7 @@ public sealed class MessageService
         }
 
         var result = new Dictionary<string, object>(StringComparer.Ordinal);
+
         foreach (var prop in inputEl.EnumerateObject())
         {
             var value = prop.Value.ValueKind switch
@@ -1251,6 +1267,7 @@ public sealed class MessageService
         }
 
         var index = 0;
+
         foreach (var block in contentEl.EnumerateArray())
         {
             if (index != blockIndex)
@@ -1389,6 +1406,7 @@ public sealed class MessageService
         int imageIndex)
     {
         var index = 0;
+
         foreach (var part in contentEl.EnumerateArray())
         {
             // Must match CountToolResultImages' base64 filter exactly: that count is what the

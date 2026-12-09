@@ -160,6 +160,7 @@ public sealed class SseClientManagerTests
 
         // Assert — drain the channel and verify the newest message is present
         var messages = new List<Contracts.Events.SseNotification>();
+
         while (channel.Reader.TryRead(out var msg))
         {
             messages.Add(msg);

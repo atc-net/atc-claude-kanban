@@ -45,6 +45,7 @@ public sealed class SessionActivityService
         }
 
         DateTime lastModifiedUtc;
+
         try
         {
             lastModifiedUtc = File.GetLastWriteTimeUtc(jsonlPath);
@@ -96,6 +97,7 @@ public sealed class SessionActivityService
         var cacheKey = $"tokens-path:{jsonlPath}";
 
         DateTime lastModifiedUtc;
+
         try
         {
             lastModifiedUtc = File.GetLastWriteTimeUtc(jsonlPath);
@@ -583,6 +585,7 @@ public sealed class SessionActivityService
 
         long input = 0;
         long output = 0;
+
         foreach (var iteration in iterationsEl.EnumerateArray())
         {
             input += ReadLong(iteration, "input_tokens");
@@ -665,6 +668,7 @@ public sealed class SessionActivityService
 
         var cacheKey = $"task-create:{jsonlPath}";
         var floor = 0L;
+
         if (cache.TryGetValue(cacheKey, out CachedTaskCreateScan? cached) &&
             cached is not null &&
             cached.AfterUtc == afterUtc)
@@ -718,6 +722,7 @@ public sealed class SessionActivityService
             carry.CopyTo(buffer, size);
 
             var end = buffer.Length;
+
             for (var i = buffer.Length - 1; i >= 0; i--)
             {
                 if (buffer[i] != (byte)'\n')
