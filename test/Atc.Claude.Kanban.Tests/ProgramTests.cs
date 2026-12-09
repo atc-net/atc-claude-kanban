@@ -194,6 +194,6 @@ public sealed class ProgramTests
         var exitCode = Program.Main([option]);
 
         // Assert
-        exitCode.Should().Be(0);
+        exitCode.Should().Be(ConsoleExitStatusCodes.Success);
     }
 }
