@@ -36,6 +36,11 @@ internal sealed record CliOptions
     public required bool ShowVersion { get; init; }
 
     /// <summary>
+    /// Gets a value indicating whether to print the options and exit (<c>-h</c> or <c>--help</c>).
+    /// </summary>
+    public required bool ShowHelp { get; init; }
+
+    /// <summary>
     /// Gets the error for the first argument that could not be parsed, or <see langword="null"/> when there is none.
     /// The message names the option as it is typed, for example <c>--port must have a value.</c>
     /// </summary>
