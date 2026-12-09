@@ -93,7 +93,12 @@ public sealed class ProgramTests
     [InlineData("--dir", "--dir must have a value.")]
     [InlineData("--dir --open", "--dir must have a value.")]
     [InlineData("--port abc --dir", "--port must be a number between 1 and 65535.")]
-    public void ParseArguments_NamesTheOption_WhenItsValueIsWrong(
+    [InlineData("--bogus", "Unknown option --bogus.")]
+    [InlineData("--prot 3500", "Unknown option --prot.")]
+    [InlineData("-x", "Unknown option -x.")]
+    [InlineData("3500", "Unknown argument 3500.")]
+    [InlineData("--open --bogus --port abc", "Unknown option --bogus.")]
+    public void ParseArguments_NamesTheOption_WhenItIsWrong(
         string commandLine,
         string expectedError)
     {
@@ -121,6 +126,17 @@ public sealed class ProgramTests
         options.ExplicitPort.Should().BeTrue();
         options.ClaudeDir.Should().Be("/data/claude");
         options.NoUpdateCheck.Should().BeTrue();
+    }
+
+    [Fact]
+    public void ParseArguments_ShowsTheVersion_EvenWithAnUnknownOption()
+    {
+        // Act
+        var options = Program.ParseArguments(["--bogus", "--version"], Home);
+
+        // Assert
+        options.ShowVersion.Should().BeTrue();
+        options.Error.Should().Be("Unknown option --bogus.");
     }
 
     [Fact]

@@ -60,7 +60,7 @@ public static class Program
     }
 
     /// <summary>
-    /// Parses the command-line arguments. Arguments it does not know are left to the web host.
+    /// Parses the command-line arguments. An argument it does not know is an error.
     /// </summary>
     /// <param name="args">The command-line arguments.</param>
     /// <param name="defaultClaudeDir">The data directory used when no <c>--dir</c> is given.</param>
@@ -117,7 +117,9 @@ public static class Program
                     break;
 
                 default:
-                    // Left to the web host
+                    options = WithError(
+                        options,
+                        arg.StartsWith('-') ? $"Unknown option {arg}." : $"Unknown argument {arg}.");
                     break;
             }
 
