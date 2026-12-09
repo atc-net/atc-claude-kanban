@@ -187,9 +187,9 @@ public sealed class SubagentService
         }
 
         var elapsed = DateTime.UtcNow - lastActivityAt;
-        var status = elapsed < ActiveThreshold ? "active"
-                   : elapsed < IdleThreshold ? "idle"
-                   : "stopped";
+        var status = elapsed < ActiveThreshold ? "active" :
+                     elapsed < IdleThreshold ? "idle" :
+                     "stopped";
 
         var metadata = await ReadSubagentMetadataAsync(filePath, cancellationToken);
 
