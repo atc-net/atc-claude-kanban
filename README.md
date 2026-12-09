@@ -51,7 +51,7 @@ Real-time Kanban dashboard for monitoring [Claude Code](https://docs.anthropic.c
 - ⌨️ **Keyboard navigation** — vim-style (hjkl) + arrow keys, sidebar/board focus toggling
 - 🌙 **Dark / light themes** — system preference detection, plus a 17-theme colour picker (Gruvbox, Catppuccin, Tokyo Night, Dracula, Nord, …)
 - 🔌 **Auto-port discovery** — finds an available port when the default is taken
-- 🔄 **Auto-update** — checks NuGet for new versions on startup
+- 🔄 **Update notice** — checks NuGet for a newer version on startup and shows it in the console and the dashboard
 
 ## 📋 Requirements
 
@@ -437,11 +437,11 @@ The dashboard reads from `~/.claude/`, where Claude Code stores all session data
 |----------|-------------|
 | `CLAUDE_CONFIG_DIR` | Path to the Claude data directory (overrides the `~/.claude` default) |
 | `CLAUDE_DIR` | Fallback data directory path, used when `CLAUDE_CONFIG_DIR` is not set |
-| `ATC_NO_UPDATE_CHECK=1` | Disable the NuGet update check on startup |
+| `ATC_CLAUDE_KANBAN_NO_UPDATE_CHECK=1` | Disable the NuGet update check on startup (`1` or `true`) |
 
 The data directory is resolved in order: `--dir` flag > `CLAUDE_CONFIG_DIR` > `CLAUDE_DIR` > `~/.claude`. A leading `~` in either variable is expanded to your home directory.
 
-The update check is also automatically suppressed in CI environments (`CI`, `TF_BUILD`, or `GITHUB_ACTIONS` env vars detected).
+After startup the dashboard asks nuget.org for a newer version. When there is one, the console and the dashboard show an "Update available" notice with the `dotnet tool update -g atc-claude-kanban` command; stop the dashboard before you run it, because a running tool cannot be updated. The check is skipped with `--no-update-check`, and when `ATC_CLAUDE_KANBAN_NO_UPDATE_CHECK` or `CI` is `1` or `true`.
 
 `CLAUDE_CODE_ENABLE_TODO_TOOLS` is **Claude Code's** variable, not the dashboard's — the dashboard never reads it. It controls whether Claude Code writes the task files this board displays; see [Task tools opt-in](#task-tools-opt-in).
 
