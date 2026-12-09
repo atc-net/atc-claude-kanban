@@ -14,7 +14,18 @@ public static class Program
 
         System.Console.OutputEncoding = System.Text.Encoding.UTF8;
 
-        var options = ParseArguments(args);
+        var options = ParseArguments(
+            args,
+            ResolveDefaultClaudeDir(
+                Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR"),
+                Environment.GetEnvironmentVariable("CLAUDE_DIR"),
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)));
+
+        if (options.ShowVersion)
+        {
+            System.Console.WriteLine(GetDisplayVersion());
+            return;
+        }
 
         if (options.ExplicitPort)
         {
@@ -28,17 +39,22 @@ public static class Program
         RunServer(options, args);
     }
 
-    private static CliOptions ParseArguments(string[] args)
+    /// <summary>
+    /// Parses the command-line arguments. Arguments it does not know are left to the web host.
+    /// </summary>
+    /// <param name="args">The command-line arguments.</param>
+    /// <param name="defaultClaudeDir">The data directory used when no <c>--dir</c> is given.</param>
+    /// <returns>The parsed options.</returns>
+    internal static CliOptions ParseArguments(
+        string[] args,
+        string defaultClaudeDir)
     {
         var port = DefaultPort;
         var explicitPort = false;
         var openBrowser = false;
         var noUpdateCheck = false;
-
-        var claudeDir = ResolveDefaultClaudeDir(
-            Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR"),
-            Environment.GetEnvironmentVariable("CLAUDE_DIR"),
-            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+        var showVersion = false;
+        var claudeDir = defaultClaudeDir;
 
         var i = 0;
         while (i < args.Length)
@@ -70,6 +86,12 @@ public static class Program
                     i++;
                     break;
 
+                case "-v":
+                case "--version":
+                    showVersion = true;
+                    i++;
+                    break;
+
                 default:
                     i++;
                     break;
@@ -83,8 +105,19 @@ public static class Program
             OpenBrowser = openBrowser,
             ClaudeDir = claudeDir,
             NoUpdateCheck = noUpdateCheck,
+            ShowVersion = showVersion,
         };
     }
+
+    /// <summary>
+    /// Gets the version shown by the startup banner and by <c>--version</c>: the informational
+    /// version without its build metadata (the part after <c>+</c>).
+    /// </summary>
+    /// <returns>The version, or <c>dev</c> when the assembly has none.</returns>
+    internal static string GetDisplayVersion()
+        => typeof(Program).Assembly
+            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()
+            ?.InformationalVersion.Split('+')[0] ?? "dev";
 
     /// <summary>
     /// Resolves the default ~/.claude data directory used when no <c>--dir</c> flag is given.
@@ -190,9 +223,7 @@ public static class Program
 
         var url = $"http://localhost:{options.Port}";
 
-        var version = typeof(Program).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "dev";
-
-        StartupBanner.Print(url, options.ClaudeDir, version);
+        StartupBanner.Print(url, options.ClaudeDir, GetDisplayVersion());
 
         if (options.OpenBrowser)
         {

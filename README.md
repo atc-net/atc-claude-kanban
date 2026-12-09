@@ -121,6 +121,9 @@ atc-claude-kanban --dir ~/.claude-work
 
 # Skip the NuGet update check on startup
 atc-claude-kanban --no-update-check
+
+# Print the version and exit (also -v)
+atc-claude-kanban --version
 ```
 
 Then open your browser to `http://localhost:3541` and watch your Claude Code tasks in real time.
