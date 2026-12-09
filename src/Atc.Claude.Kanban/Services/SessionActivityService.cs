@@ -512,8 +512,8 @@ public sealed class SessionActivityService
 
             var model = msgEl.TryGetProperty("model", out var modelEl) &&
                         modelEl.ValueKind == JsonValueKind.String
-                ? modelEl.GetString() ?? string.Empty
-                : string.Empty;
+                            ? modelEl.GetString() ?? string.Empty
+                            : string.Empty;
 
             var blockInput = ReadLong(usageEl, "input_tokens");
             var blockOutput = ReadLong(usageEl, "output_tokens");

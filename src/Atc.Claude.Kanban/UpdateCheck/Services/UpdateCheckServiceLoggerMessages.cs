@@ -1,8 +1,8 @@
 namespace Atc.Claude.Kanban.UpdateCheck.Services;
 
-/// <summary>
+/// <content>
 /// Source-generated logger messages for <see cref="UpdateCheckService"/>.
-/// </summary>
+/// </content>
 [SuppressMessage("Design", "MA0048:File name must match type name", Justification = "OK - By Design")]
 public sealed partial class UpdateCheckService
 {
