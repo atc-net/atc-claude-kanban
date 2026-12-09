@@ -46,4 +46,40 @@ public sealed class ProgramTests
         // Assert
         result.Should().Be(Home + "/.claude-work");
     }
+
+    [Theory]
+    [InlineData("-v")]
+    [InlineData("--version")]
+    public void ParseArguments_ShowsTheVersion_ForVersionOption(string option)
+    {
+        // Act
+        var options = Program.ParseArguments(["--port", "8080", option], Home);
+
+        // Assert
+        options.ShowVersion.Should().BeTrue();
+    }
+
+    [Fact]
+    public void ParseArguments_DoesNotShowTheVersion_WithoutVersionOption()
+    {
+        // Act
+        var options = Program.ParseArguments(["--port", "8080", "--open"], Home);
+
+        // Assert
+        options.ShowVersion.Should().BeFalse();
+        options.Port.Should().Be(8080);
+        options.OpenBrowser.Should().BeTrue();
+        options.ClaudeDir.Should().Be(Home);
+    }
+
+    [Fact]
+    public void GetDisplayVersion_IsTheVersionWithoutBuildMetadata()
+    {
+        // Act
+        var version = Program.GetDisplayVersion();
+
+        // Assert
+        version.Should().NotContain("+");
+        version.Should().StartWith(typeof(Program).Assembly.GetName().Version!.ToString(3));
+    }
 }

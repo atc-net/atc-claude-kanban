@@ -29,4 +29,9 @@ internal sealed record CliOptions
     /// Gets a value indicating whether to skip the NuGet update check on startup.
     /// </summary>
     public required bool NoUpdateCheck { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether to print the version and exit (<c>-v</c> or <c>--version</c>).
+    /// </summary>
+    public required bool ShowVersion { get; init; }
 }
