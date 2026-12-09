@@ -1,5 +1,27 @@
 # Changelog
 
+## [1.22.0](https://github.com/atc-net/atc-claude-kanban/compare/v1.21.1...v1.22.0) (2026-12-09)
+
+
+### New features
+
+* **cli:** show the options for -h and --help ([3f432af](https://github.com/atc-net/atc-claude-kanban/commit/3f432af943ea219aab17b42c0548b5ecbba665c3))
+* use the shared NuGet update check and rename ATC_NO_UPDATE_CHECK to ATC_CLAUDE_KANBAN_NO_UPDATE_CHECK ([091a60b](https://github.com/atc-net/atc-claude-kanban/commit/091a60b74f3dc911e8ba2e0805833d995c2ee960))
+
+
+### Upgrades
+
+* **deps:** add Atc.Console.Spectre and update the Atc packages ([b696ff9](https://github.com/atc-net/atc-claude-kanban/commit/b696ff91ba3ae6c28f8b9699682a68172b0cc4d7))
+* **deps:** update Atc.Console.Spectre to the newest version ([a3c940d](https://github.com/atc-net/atc-claude-kanban/commit/a3c940d6e3f8bf8e1507f25fdd0060951f7f9b28))
+* **deps:** update FileProviders.Embedded and SourceLink ([116626d](https://github.com/atc-net/atc-claude-kanban/commit/116626d2a1b2c36ab4c59ddae2e466ba442ed2ff))
+
+
+### Bug fixes
+
+* **cli:** name the option in validation errors ([f2ea88d](https://github.com/atc-net/atc-claude-kanban/commit/f2ea88dfaf219db722141670e1206bd41872762d))
+* **cli:** print the version for -v and --version ([8c424d6](https://github.com/atc-net/atc-claude-kanban/commit/8c424d67fdad7a8e1c7500517de2e42dd4e9dc11))
+* **cli:** refuse unknown options ([4844e22](https://github.com/atc-net/atc-claude-kanban/commit/4844e225bea52261aaa5394018e9a81a76285182))
+
 ## [1.21.1](https://github.com/atc-net/atc-claude-kanban/compare/v1.21.0...v1.21.1) (2026-11-10)
 
 
