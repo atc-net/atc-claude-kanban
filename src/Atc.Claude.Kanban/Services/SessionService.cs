@@ -191,30 +191,39 @@ public sealed class SessionService
     /// Flags the sessions a Claude Code process is still running. A session matches by its own
     /// id or, for a team card (keyed by team name), by its team's lead session id. A registry
     /// entry whose process has exited is ignored, so a crash that leaves its file behind does
-    /// not keep the session running forever.
+    /// not keep the session running forever. A session matched by its own id also takes the
+    /// registry's busy/idle status into its activity status.
     /// </summary>
     private async Task ApplyRunningStateAsync(
         List<SessionInfo> sessions,
         CancellationToken cancellationToken)
     {
         var liveSessions = await LoadLiveSessionsAsync(cancellationToken);
+        var registryStatuses = new Dictionary<string, string?>(StringComparer.Ordinal);
+
 #pragma warning disable AsyncFixer02 // In-memory LINQ on an already-awaited list
-        var runningIds = liveSessions
-            .Where(live => live.SessionId is not null && IsProcessAlive(live.Pid))
-            .Select(live => live.SessionId!)
-            .ToHashSet(StringComparer.Ordinal);
+        foreach (var live in liveSessions.Where(live => live.SessionId is not null && IsProcessAlive(live.Pid)))
+        {
+            // Only an entry whose process was actually checked may speak for the session's
+            // activity: one without a pid is trusted as running, but a stale "busy" left by a
+            // crash would otherwise pin the session to thinking.
+            registryStatuses[live.SessionId!] = live.Pid is > 0 ? live.Status : null;
+        }
 #pragma warning restore AsyncFixer02
 
-        if (runningIds.Count == 0)
+        if (registryStatuses.Count == 0)
         {
             return;
         }
 
         foreach (var session in sessions)
         {
-            if (runningIds.Contains(session.Id))
+            if (registryStatuses.TryGetValue(session.Id, out var registryStatus))
             {
                 session.IsRunning = true;
+                session.ActivityStatus = SessionActivityService.ApplyRegistryStatus(
+                    session.ActivityStatus ?? "idle",
+                    registryStatus);
                 continue;
             }
 
@@ -224,7 +233,7 @@ public sealed class SessionService
             }
 
             var teamConfig = await TryLoadTeamConfigAsync(session.Id, cancellationToken);
-            session.IsRunning = teamConfig?.LeadSessionId is { } leadId && runningIds.Contains(leadId);
+            session.IsRunning = teamConfig?.LeadSessionId is { } leadId && registryStatuses.ContainsKey(leadId);
         }
     }
 
@@ -996,7 +1005,7 @@ public sealed class SessionService
         // value supersedes the head; latestCwd and gitBranch likewise track a late switch.
         if (fileLength > MetadataTailReadSize)
         {
-            var (tailCwd, tailBranch, tailGoal, sawGoal) = await TryReadTailMetadataAsync(jsonlFile, fileLength, cancellationToken);
+            var (tailCwd, tailBranch, tailGoal, sawGoal) = await TryReadTailMetadataAsync(jsonlFile, cancellationToken);
             latestCwd = tailCwd ?? latestCwd;
             gitBranch = tailBranch ?? gitBranch;
 
@@ -1027,44 +1036,53 @@ public sealed class SessionService
     /// </summary>
     private static async Task<(string? Cwd, string? GitBranch, string? Goal, bool SawGoal)> TryReadTailMetadataAsync(
         string jsonlFile,
-        long fileLength,
         CancellationToken cancellationToken)
+    {
+        try
+        {
+            // The window widens until it holds a line carrying a cwd: large bookkeeping lines
+            // at the end of a transcript would otherwise hide the latest cwd and branch.
+            var tailMetadata = await TranscriptTailReader.ScanAsync(
+                jsonlFile,
+                MetadataTailReadSize,
+                ScanTailMetadata,
+                metadata => metadata.Cwd is not null,
+                cancellationToken);
+
+            return tailMetadata;
+        }
+        catch (IOException)
+        {
+            // Skip on error — tail scan is best-effort
+            return (null, null, null, false);
+        }
+    }
+
+    /// <summary>
+    /// Scans a transcript tail newest-first for the most recent cwd, git branch and goal event.
+    /// </summary>
+    private static (string? Cwd, string? GitBranch, string? Goal, bool SawGoal) ScanTailMetadata(
+        string tail)
     {
         string? cwd = null;
         string? gitBranch = null;
         string? goal = null;
         var sawGoal = false;
 
-        try
+        // Iterate newest-first so the first cwd/branch/goal event found is the most recent.
+        var lines = tail.Split('\n');
+        for (var i = lines.Length - 1; i >= 0; i--)
         {
-            await using var stream = new FileStream(jsonlFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            var readSize = (int)System.Math.Min(MetadataTailReadSize, fileLength);
-            stream.Seek(fileLength - readSize, SeekOrigin.Begin);
-
-            var buffer = new byte[readSize];
-            var bytesRead = await stream.ReadAsync(buffer.AsMemory(0, readSize), cancellationToken);
-            var tail = System.Text.Encoding.UTF8.GetString(buffer, 0, bytesRead);
-
-            // First (partial) line is discarded — the seek likely lands mid-line.
-            // Iterate newest-first so the first cwd/branch/goal event found is the most recent.
-            var lines = tail.Split('\n');
-            for (var i = lines.Length - 1; i >= 1; i--)
+            var line = lines[i].TrimEnd('\r');
+            if (line.Length == 0 || line[0] != '{' || TranscriptTailReader.IsBookkeepingLine(line))
             {
-                var line = lines[i];
-                if (line.Length == 0 || line[0] != '{')
-                {
-                    continue;
-                }
-
-                if (ApplyTailLine(line, ref cwd, ref gitBranch, ref goal, ref sawGoal))
-                {
-                    break;
-                }
+                continue;
             }
-        }
-        catch (IOException)
-        {
-            // Skip on error — tail scan is best-effort
+
+            if (ApplyTailLine(line, ref cwd, ref gitBranch, ref goal, ref sawGoal))
+            {
+                break;
+            }
         }
 
         return (cwd, gitBranch, goal, sawGoal);

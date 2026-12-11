@@ -410,6 +410,60 @@ public sealed class SessionActivityServiceTests : IDisposable
         status.Should().Be("error");
     }
 
+    [Theory]
+    [InlineData("idle", "busy", "thinking")]
+    [InlineData("thinking", "busy", "thinking")]
+    [InlineData("waiting", "busy", "thinking")]
+    [InlineData("error", "busy", "error")]
+    [InlineData("thinking", "waiting", "waiting")]
+    [InlineData("idle", "waiting", "waiting")]
+    [InlineData("error", "waiting", "error")]
+    [InlineData("thinking", "idle", "idle")]
+    [InlineData("waiting", "idle", "waiting")]
+    [InlineData("error", "idle", "error")]
+    [InlineData("idle", "idle", "idle")]
+    [InlineData("thinking", null, "thinking")]
+    [InlineData("idle", "something-new", "idle")]
+    public void ApplyRegistryStatus_CombinesTranscriptAndRegistry(
+        string transcriptStatus,
+        string? registryStatus,
+        string expected)
+        => SessionActivityService.ApplyRegistryStatus(transcriptStatus, registryStatus).Should().Be(expected);
+
+    [Fact]
+    public async Task GetActivityStatus_ReturnsThinking_WhenLargeBookkeepingLinesFollowTheConversation()
+    {
+        // Arrange - Claude Code writes whole API request bodies after the conversation, so the
+        // newest conversation entry can lie far beyond the first tail window
+        var cancellationToken = TestContext.Current.CancellationToken;
+        const string sessionId = "session-buried";
+        var projectDir = Path.Combine(tempDir, "projects", "p");
+        Directory.CreateDirectory(projectDir);
+
+        var jsonl = string.Join(
+            "\n",
+            [
+                JsonSerializer.Serialize(new
+                {
+                    parentUuid = (string?)null,
+                    type = "user",
+                    message = new { content = new[] { new { type = "tool_result", tool_use_id = "t1" } } },
+                }),
+                JsonSerializer.Serialize(new { type = "api-request-blob", hash = "h", message = new string('x', 300_000) }),
+                JsonSerializer.Serialize(new { type = "api-request-shape", shape = new string('y', 80_000) }),
+                .. SidecarEntries,
+            ]);
+
+        await File.WriteAllTextAsync(Path.Combine(projectDir, $"{sessionId}.jsonl"), jsonl, cancellationToken);
+        var service = new SessionActivityService(tempDir, cache);
+
+        // Act
+        var status = await service.GetActivityStatusAsync(sessionId, cancellationToken);
+
+        // Assert
+        status.Should().Be("thinking");
+    }
+
     // Claude Code appends bookkeeping entries after a turn. They carry no status signal,
     // so a real conversation entry is almost never the last line of a live transcript.
     private static readonly string[] SidecarEntries =

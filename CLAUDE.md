@@ -12,7 +12,7 @@ A .NET 10 dotnet tool that serves a real-time Kanban dashboard for monitoring Cl
 # Build (Release mode enforces all analyzer rules as errors)
 dotnet build -c Release
 
-# Run tests (287 tests across 17 test classes)
+# Run tests (361 tests across 21 test classes)
 dotnet test
 
 # Run the dashboard locally
@@ -52,6 +52,7 @@ src/Atc.Claude.Kanban/
   Helpers/
     PathHelper                  # Path traversal prevention (shared by TaskService, PlanService)
     TokenCostCalculator         # Model-aware token cost calculation (Opus/Sonnet/Haiku pricing)
+    TranscriptTailReader        # Widening JSONL tail reads + unparsed skip of bookkeeping lines
   Extensions/                   # ServiceCollectionExtensions, WebApplicationExtensions
   Services/
     SessionService              # Session discovery from tasks/ + metadata from projects/, snapshots
@@ -73,7 +74,7 @@ src/Atc.Claude.Kanban/
     images/icon.png             # ATC logo (favicon + sidebar)
   GlobalUsings.cs               # All using directives centralized here
 test/Atc.Claude.Kanban.Tests/
-  Helpers/                      # PathHelper, MockHttpMessageHandler
+  Helpers/                      # PathHelper, MockHttpMessageHandler, TranscriptTailReader
   Services/                     # SessionService, TaskService, TeamService, SubagentService,
                                 # MessageService, SessionActivityService, PlanService,
                                 # SseClientManager, UpdateCheckService, ToolStatsService, UsageService, TaskTimelineService tests
@@ -90,8 +91,8 @@ scripts/
 - **Async service layer** — all file I/O uses `ReadAllTextAsync`/`WriteAllTextAsync`
 - **IMemoryCache** with TTL expiration (10s sessions, 5s teams, 5s messages, 5s activity)
 - **Embedded static files** via `ManifestEmbeddedFileProvider`
-- **JSONL tail-reading** — 64KB adaptive buffer for messages, 32KB for activity status; seeks from end to avoid loading entire files
-- **Activity status derivation** — uses conversation entry timestamps (not file mtime) to detect thinking/waiting/idle/error states; hooks writing progress entries don't reset the timer
+- **JSONL tail-reading** — seeks from end to avoid loading entire files. Messages use a 64KB adaptive buffer. Activity status (32KB), session metadata `cwd`/`gitBranch` (16KB) and an agent's result (5KB) start small and widen through `TranscriptTailReader.ScanAsync`, doubling up to 1MB until the window holds what they look for. Lines that open with `{"type":"<name>"` where the name is not a conversation type (`assistant`, `user`, `progress`, `attachment`, `system`, `error`) are skipped unparsed (`IsBookkeepingLine`). The skip is for conversation scans only: a scan that wants `ai-title`, `custom-title`, `cost-state` or another bookkeeping type must match that line itself
+- **Activity status derivation** — uses conversation entry timestamps (not file mtime) to detect thinking/waiting/idle/error states; hooks writing progress entries don't reset the timer. For a session with a live registry entry, the registry's `status` (Claude Code's own session state: `busy`/`waiting`/`idle`) is combined in (`ApplyRegistryStatus`, applied in `ApplyRunningStateAsync`). `busy` reads `thinking` and `waiting` reads `waiting`, because the transcript cannot tell a tool call that is still running from one waiting for permission: both are a `tool_use` with no result, and a Bash call over 15s read as `waiting`. `idle` turns a transcript `thinking` into `idle`. An `error` always comes from the transcript. Only an entry with a pid (so its process was checked) contributes its status; a pid-less entry still sets `isRunning` but cannot pin a session to `thinking`
 - **Token cost calculation** — `TokenCostCalculator` holds Anthropic's published list prices for every model, each with its own input, cache-write, cache-read and output figure. A model id resolves to the longest matching entry, so a version always beats its family, and an unrecognised id falls back to the current model of whatever family it names. Three things make a shared multiplier wrong and are the reason prices are per model: cache reads are a tenth of input on most models but a twentieth on Opus 5.5 and Sonnet 5.5 and a fortieth on Fable/Mythos 5.1 and 5.2; Opus 4 and 4.1 cost three times Opus 4.5 and later; and Haiku 5.5 is tiered by prompt size. Cache writes use the 5-minute price, since the transcript does not say which cache was written, and Haiku 5.5 uses the sub-100K tier, since cost is computed from per-model totals rather than per request
 - **Context-window size** — the latest turn's prompt tokens (`SessionTokenUsage.ContextTokens` = input + cache_read + cache_creation of the last `usage` block, overwritten per turn). The model's window size isn't in the transcript, so the frontend infers it: 200K, or 1M once context exceeds 200K
 - **Per-participant usage** — `UsageService` composes the lead session's usage with each subagent's transcript usage (`SessionActivityService.GetTokenUsageForPathAsync`) for the Session Usage modal. Usage is bucketed per model so a session that switches models mid-run (e.g. Opus 4.7→4.8) is priced per model and shows a `models[]` breakdown under the participant row
@@ -113,11 +114,12 @@ scripts/
 - **Empty orphan lists are hidden** — Claude Code leaves `tasks/session-{8 hex}` behind (only `.lock` / `.highwatermark`) whenever a list is emptied, most often the list a resumed session wrote to under an id with no transcript. A card for one that has no task files, no team config, no owner and no subagents is dropped after the snapshot step (`RemoveEmptyOrphanTaskLists`), so snapshot-restored progress still shows. Only that exact naming qualifies; other ids keep the "empty task dir still gets a card" behaviour
 - **Task timestamps** — Claude Code task JSON files don't store `createdAt`/`updatedAt`; enriched at read time from `File.GetCreationTimeUtc`/`File.GetLastWriteTimeUtc`
 - **Blocked badge** — must check actual status of blocking tasks, not just presence of `blockedBy` array (completed blockers should clear the badge)
-- **An agent's result is whichever record comes last** — `FindLastAgentResult` scans a transcript tail backwards and takes the newest of an assistant text block and a `SubagentHandback` / `StructuredOutput` call. Background agents end on `SubagentHandback` (its `input.message` holds the report), so preferring assistant text would show mid-run narration as the result. The scan reads 5KB first and widens to 256KB only when that window holds no complete record, which happens whenever the hand-back line alone is larger than 5KB — in practice it usually is
+- **An agent's result is whichever record comes last** — `FindLastAgentResult` scans a transcript tail backwards and takes the newest of an assistant text block and a `SubagentHandback` / `StructuredOutput` call. Background agents end on `SubagentHandback` (its `input.message` holds the report), so preferring assistant text would show mid-run narration as the result. The scan reads 5KB first and widens (doubling, up to 1MB) only while the window holds no result, which happens whenever the hand-back line alone is larger than 5KB — in practice it usually is — or bookkeeping lines follow it
 - **Auto-port** — probes port availability with `TcpListener` before building the app; explicit `--port` fails fast with a styled error
 - **JSONL pre-filter guard** — all JSONL parsers check `line[0] != '{'` before calling `JsonDocument.Parse` to avoid first-chance `JsonReaderException` spam from partial lines after tail seeks
 - **Activity status uses conversation timestamps** — file mtime is unreliable for elapsed time because Claude Code hooks write progress entries that reset the mtime; the `timestamp` field inside the last `assistant`/`user` JSONL entry is used instead
 - **Only conversation entries may decide activity status** — Claude Code appends bookkeeping entries after every turn (`attachment`, `last-prompt`, `ai-title`, `mode`, `permission-mode`, `atis-latch`…), so the last line of a live transcript is almost never a conversation entry. `IsStatusSignalType` allowlists `assistant`/`user`/`progress`; reading the newest line of any type reported every running session as `idle`. Keep it an allowlist — a denylist breaks again the next time a new sidecar type appears
+- **Never size a tail read on the assumption that conversation entries are near the end** — since Claude Code 2.1.300 transcripts hold bookkeeping lines written after the conversation that are far larger than any fixed window: `api-request-blob` (whole request bodies, over 1MB), `api-request-shape` (~80KB), and large tool results. With fixed 32KB/16KB windows a working session read `idle` at about 17% of moments and the branch fell back to the session's first. Use `TranscriptTailReader.ScanAsync`, and skip bookkeeping lines by prefix rather than parsing them on every poll
 - **In-flight work stays live for the full 60s idle window** — a model turn pauses longer than the 15s thinking threshold between transcript writes, and the frontend polls activity on a similar interval, so classifying only inside the shorter window made a busy session flicker to `idle`. A finished `text` answer is the exception: it reads `waiting` only under 15s, then goes quiet
 - **Session recency comes from the transcript** — `ModifiedAt` is advanced to the transcript's last-write time wherever that is newer (`ApplyTranscriptRecency`), because task files and subagent directories stop changing while a conversation continues. It never moves backwards, so a resumed transcript cannot make a fresh task list look stale. The sidebar requests only the 20 most recent and filters by project client-side, so a stale timestamp hides a session entirely
 - **Task ids are reused** — Claude Code numbers a refilled list from 1 again, and a resumed session's new list does too, so a TaskCreate result resets that id's timeline history (and `deleted` drops it). A create result has only `id` + `subject`; a `task` object with a `status` is a read and must not reset anything. Failed updates (`success:false`) are ignored
