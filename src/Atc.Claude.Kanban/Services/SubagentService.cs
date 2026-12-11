@@ -8,11 +8,11 @@ namespace Atc.Claude.Kanban.Services;
 public sealed class SubagentService
 {
     private const int LastMessageMaxLength = 200;
-    private const int TailReadSize = 5120;
 
-    // A structured result is far larger than a text reply (several KB) and is not the final
-    // transcript line, so it needs its own window rather than the last-message tail size.
-    private const int StructuredResultReadSize = 262144;
+    // First window for an agent's result. It widens (see TranscriptTailReader) when it holds
+    // none: a hand-back or structured result is often larger than this on its own, and large
+    // bookkeeping lines can follow it.
+    private const int TailReadSize = 5120;
     private const int StructuredResultFieldMaxLength = 80;
 
     // The two tool calls that carry an agent's result rather than its narration. A background
@@ -232,14 +232,28 @@ public sealed class SubagentService
     /// Returns an agent's result: whichever of its last assistant text and its hand-back or
     /// structured-output call comes later in the transcript. Narration written before a
     /// hand-back is not the result, so position decides rather than a fixed preference.
-    /// Reads a small tail first and widens only when that window holds no complete record,
-    /// which happens when the hand-back line alone is larger than it.
+    /// Reads a small tail first and widens only while the window holds no result, which happens
+    /// when the hand-back line alone is larger than it or bookkeeping lines follow it.
     /// </summary>
     private static async Task<string?> ReadAgentResultAsync(
         string filePath,
         CancellationToken cancellationToken)
-        => await ReadAgentResultFromTailAsync(filePath, TailReadSize, cancellationToken)
-           ?? await ReadAgentResultFromTailAsync(filePath, StructuredResultReadSize, cancellationToken);
+    {
+        try
+        {
+            return await TranscriptTailReader.ScanAsync(
+                filePath,
+                TailReadSize,
+                FindLastAgentResult,
+                result => result is not null,
+                cancellationToken);
+        }
+        catch (IOException)
+        {
+            // File may have been deleted or locked
+            return null;
+        }
+    }
 
     /// <summary>
     /// Derives a workflow agent's tool count and active duration from its own transcript, standing
@@ -469,53 +483,6 @@ public sealed class SubagentService
     }
 
     /// <summary>
-    /// Reads the last <paramref name="readSize"/> bytes of a transcript and returns the newest
-    /// agent result the window holds.
-    /// </summary>
-    /// <param name="filePath">Absolute path to the agent transcript.</param>
-    /// <param name="readSize">How many bytes to read back from the end of the file.</param>
-    /// <param name="cancellationToken">A cancellation token.</param>
-    /// <returns>The agent's result, or null when the window holds none.</returns>
-    private static async Task<string?> ReadAgentResultFromTailAsync(
-        string filePath,
-        int readSize,
-        CancellationToken cancellationToken)
-    {
-        try
-        {
-            await using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            var fileLength = stream.Length;
-            if (fileLength == 0)
-            {
-                return null;
-            }
-
-            var window = (int)System.Math.Min(readSize, fileLength);
-            var start = fileLength - window;
-            stream.Seek(start, SeekOrigin.Begin);
-
-            var buffer = new byte[window];
-            var bytesRead = await stream.ReadAsync(buffer.AsMemory(0, window), cancellationToken);
-            var tail = System.Text.Encoding.UTF8.GetString(buffer, 0, bytesRead);
-
-            // Reading from an offset can start mid-line; drop that partial head outright so a
-            // truncated record can never be mistaken for a malformed one.
-            if (start > 0)
-            {
-                var firstNewline = tail.IndexOf('\n', StringComparison.Ordinal);
-                tail = firstNewline < 0 ? string.Empty : tail[(firstNewline + 1)..];
-            }
-
-            return FindLastAgentResult(tail);
-        }
-        catch (IOException)
-        {
-            // File may have been deleted or locked
-            return null;
-        }
-    }
-
-    /// <summary>
     /// Scans backwards for the newest assistant entry carrying a result, so a hand-back or
     /// structured-output call wins over any narration written before it. Within a single entry
     /// the result call also wins, because an assistant turn may hold both text and the call.
@@ -529,7 +496,7 @@ public sealed class SubagentService
         for (var i = lines.Length - 1; i >= 0; i--)
         {
             var line = lines[i].Trim();
-            if (line.Length == 0 || line[0] != '{')
+            if (line.Length == 0 || line[0] != '{' || TranscriptTailReader.IsBookkeepingLine(line))
             {
                 continue;
             }

@@ -398,6 +398,38 @@ public sealed class SessionServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task GetSessions_ShowsLatestGitBranch_WhenLargeBookkeepingLinesFollowIt()
+    {
+        // Arrange - the branch switch is followed by a request body far larger than the first
+        // tail window, so only a widening tail read reaches it
+        var cancellationToken = TestContext.Current.CancellationToken;
+        const string sessionId = "session-branch-buried";
+        var projectDir = Path.Combine(tempDir, "projects", "p");
+        Directory.CreateDirectory(projectDir);
+
+        var builder = new System.Text.StringBuilder();
+
+        for (var i = 0; i < 400; i++)
+        {
+            builder.AppendLine(JsonSerializer.Serialize(new { parentUuid = (string?)null, type = "user", cwd = "/repo", gitBranch = "feature/old", message = new { role = "user", content = $"filler line {i} with padding to grow the file well beyond the head window" } }));
+        }
+
+        builder.AppendLine(JsonSerializer.Serialize(new { parentUuid = (string?)null, type = "user", cwd = "/repo", gitBranch = "main", message = new { role = "user", content = "Merged" } }));
+        builder.AppendLine(JsonSerializer.Serialize(new { type = "api-request-blob", hash = "h", message = new string('x', 100_000) }));
+        builder.Append(JsonSerializer.Serialize(new { type = "last-prompt", lastPrompt = "done" }));
+
+        await File.WriteAllTextAsync(Path.Combine(projectDir, $"{sessionId}.jsonl"), builder.ToString(), cancellationToken);
+
+        var service = CreateService();
+
+        // Act
+        var sessions = await service.GetSessionsAsync(cancellationToken: cancellationToken);
+
+        // Assert
+        sessions.Should().ContainSingle().Which.GitBranch.Should().Be("main");
+    }
+
+    [Fact]
     public async Task GetSessions_PreservesProgressAfterTaskFilesRemoved()
     {
         // Arrange — create a session with 3 tasks, then remove the task files
@@ -973,15 +1005,63 @@ public sealed class SessionServiceTests : IDisposable
     private Task WriteRegistryEntryAsync(
         int pid,
         string sessionId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string status = "busy")
     {
         var sessionsDir = Path.Combine(tempDir, "sessions");
         Directory.CreateDirectory(sessionsDir);
 
         return File.WriteAllTextAsync(
             Path.Combine(sessionsDir, $"{pid}.json"),
-            JsonSerializer.Serialize(new { pid, sessionId, kind = "interactive", cwd = "/repo", startedAt = 0L, status = "busy" }),
+            JsonSerializer.Serialize(new { pid, sessionId, kind = "interactive", cwd = "/repo", startedAt = 0L, status }),
             cancellationToken);
+    }
+
+    [Theory]
+    [InlineData("busy", "thinking")]
+    [InlineData("idle", "idle")]
+    public async Task GetSessions_TakesActivityFromRegistryStatus_WhenSessionIsRunning(
+        string registryStatus,
+        string expectedActivity)
+    {
+        // Arrange - the transcript says nothing (no transcript at all), so only the registry
+        // knows whether a turn is in progress
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await WriteTaskAsync("session-registry", "1", "in_progress", cancellationToken);
+        await WriteRegistryEntryAsync(Environment.ProcessId, "session-registry", cancellationToken, registryStatus);
+
+        var service = CreateService();
+
+        // Act
+        var sessions = await service.GetSessionsAsync(cancellationToken: cancellationToken);
+
+        // Assert
+        sessions.Should().ContainSingle(s => s.Id == "session-registry").Subject.ActivityStatus.Should().Be(expectedActivity);
+    }
+
+    [Fact]
+    public async Task GetSessions_IgnoresRegistryStatus_WhenEntryHasNoPid()
+    {
+        // Arrange - an entry without a pid cannot be checked against a process, so a leftover
+        // "busy" must not make the session look like it is working
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await WriteTaskAsync("session-nopid", "1", "in_progress", cancellationToken);
+        var sessionsDir = Path.Combine(tempDir, "sessions");
+        Directory.CreateDirectory(sessionsDir);
+        await File.WriteAllTextAsync(
+            Path.Combine(sessionsDir, "stale.json"),
+            JsonSerializer.Serialize(new { sessionId = "session-nopid", kind = "interactive", cwd = "/repo", startedAt = 0L, status = "busy" }),
+            cancellationToken);
+
+        var service = CreateService();
+
+        // Act
+        var sessions = await service.GetSessionsAsync(cancellationToken: cancellationToken);
+
+        // Assert
+        var session = sessions.Should().ContainSingle(s => s.Id == "session-nopid").Subject;
+        session.IsRunning.Should().BeTrue();
+        session.ActivityStatus.Should().Be("idle");
     }
 
     [Fact]

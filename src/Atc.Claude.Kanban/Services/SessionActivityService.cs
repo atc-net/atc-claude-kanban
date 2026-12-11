@@ -2,7 +2,8 @@ namespace Atc.Claude.Kanban.Services;
 
 /// <summary>
 /// Derives session activity status (thinking/waiting/idle/error) and token usage
-/// from JSONL transcript tail reads. Uses a lightweight 4KB read from the end of the file.
+/// from JSONL transcript tail reads. Starts with a 32KB read from the end of the file and
+/// widens it until it holds a conversation entry (see <see cref="TranscriptTailReader"/>).
 /// Cached with 5-second TTL and file modification time validation.
 /// </summary>
 public sealed class SessionActivityService
@@ -126,24 +127,21 @@ public sealed class SessionActivityService
     {
         var elapsed = DateTime.UtcNow - lastModifiedUtc;
 
-        // Always read the tail — tool_use waiting uses conversation timestamps, not file mtime
+        // Always read the tail — tool_use waiting uses conversation timestamps, not file mtime.
+        // The window widens until it holds a conversation entry: large bookkeeping lines
+        // written after the conversation would otherwise leave it empty and read as idle.
         try
         {
-            await using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            var fileLength = stream.Length;
-            if (fileLength == 0)
-            {
-                return "idle";
-            }
+            var scanResult = await TranscriptTailReader.ScanAsync(
+                filePath,
+                TailReadSize,
+                ScanLastEntries,
+                result => result.LastConversationEntryType is not null,
+                cancellationToken);
 
-            var readSize = (int)System.Math.Min(TailReadSize, fileLength);
-            stream.Seek(fileLength - readSize, SeekOrigin.Begin);
-
-            var buffer = new byte[readSize];
-            var bytesRead = await stream.ReadAsync(buffer.AsMemory(0, readSize), cancellationToken);
-            var tail = System.Text.Encoding.UTF8.GetString(buffer, 0, bytesRead);
-
-            return DeriveStatusFromEntries(tail, elapsed.TotalSeconds);
+            return scanResult is null
+                ? "idle"
+                : DeriveStatus(scanResult, elapsed.TotalSeconds);
         }
         catch (IOException)
         {
@@ -162,9 +160,43 @@ public sealed class SessionActivityService
     internal static string DeriveStatusFromEntries(
         string tail,
         double elapsedSeconds)
-    {
-        var scanResult = ScanLastEntries(tail);
+        => DeriveStatus(ScanLastEntries(tail), elapsedSeconds);
 
+    /// <summary>
+    /// Combines a status derived from the transcript with the status Claude Code records for a
+    /// running session in its live-session registry (<c>~/.claude/sessions/{pid}.json</c>).
+    /// The registry uses Claude Code's own session states (busy, waiting, idle), so it knows a
+    /// turn is in progress even when the transcript cannot tell: a tool call still running looks
+    /// exactly like one waiting for permission (a tool_use with no result yet), and a long model
+    /// response leaves the transcript quiet past the idle window. Only an error comes from the
+    /// transcript alone; for an idle session the transcript still tells a just-finished answer
+    /// (waiting) apart from a quiet one.
+    /// </summary>
+    /// <param name="transcriptStatus">The status derived from the transcript tail.</param>
+    /// <param name="registryStatus">The registry's <c>status</c> value: "busy", "waiting" or "idle".</param>
+    /// <returns>The status to show.</returns>
+    internal static string ApplyRegistryStatus(
+        string transcriptStatus,
+        string? registryStatus)
+    {
+        if (string.Equals(transcriptStatus, "error", StringComparison.Ordinal))
+        {
+            return transcriptStatus;
+        }
+
+        return registryStatus switch
+        {
+            "busy" => "thinking",
+            "waiting" => "waiting",
+            "idle" => string.Equals(transcriptStatus, "thinking", StringComparison.Ordinal) ? "idle" : transcriptStatus,
+            _ => transcriptStatus,
+        };
+    }
+
+    private static string DeriveStatus(
+        ScanResult scanResult,
+        double elapsedSeconds)
+    {
         if (scanResult.HasError)
         {
             return "error";
@@ -244,7 +276,7 @@ public sealed class SessionActivityService
         for (var i = lines.Length - 1; i >= 0; i--)
         {
             var line = lines[i].Trim();
-            if (line.Length == 0 || line[0] != '{')
+            if (line.Length == 0 || line[0] != '{' || TranscriptTailReader.IsBookkeepingLine(line))
             {
                 continue;
             }

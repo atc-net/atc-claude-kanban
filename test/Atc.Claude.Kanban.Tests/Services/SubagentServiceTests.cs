@@ -297,6 +297,35 @@ public sealed class SubagentServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task GetSubagents_IncludesLastMessage_WhenLargeBookkeepingLinesFollowIt()
+    {
+        // Arrange - a request body larger than every fixed window sits after the agent's answer
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var subagentsDir = Path.Combine(tempDir, "projects", "hash-buried", "session-buried", "subagents");
+        Directory.CreateDirectory(subagentsDir);
+
+        var jsonl = string.Join(
+            "\n",
+            JsonSerializer.Serialize(new { parentUuid = (string?)null, type = "user", timestamp = "2025-06-01T10:00:00Z", message = new { content = "Find bugs" } }),
+            JsonSerializer.Serialize(new { parentUuid = (string?)null, type = "assistant", message = new { model = "claude-opus-4-6", content = "I found 3 bugs in the codebase." } }),
+            JsonSerializer.Serialize(new { type = "api-request-blob", hash = "h", message = new string('x', 300_000) }),
+            JsonSerializer.Serialize(new { type = "last-prompt", lastPrompt = "done" }));
+
+        var filePath = Path.Combine(subagentsDir, "agent-buried1.jsonl");
+        await File.WriteAllTextAsync(filePath, jsonl, cancellationToken);
+        File.SetLastWriteTimeUtc(filePath, DateTime.UtcNow.AddMinutes(-2));
+
+        var service = new SubagentService(tempDir, cache);
+
+        // Act
+        var subagents = await service.GetSubagentsForSessionAsync("session-buried", cancellationToken);
+
+        // Assert
+        subagents.Should().HaveCount(1);
+        subagents[0].LastMessage.Should().Be("I found 3 bugs in the codebase.");
+    }
+
+    [Fact]
     public async Task GetSubagents_DoesNotIncludeLastMessage_WhenActive()
     {
         // Arrange
