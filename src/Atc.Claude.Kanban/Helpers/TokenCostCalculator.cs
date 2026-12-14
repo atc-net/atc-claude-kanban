@@ -17,10 +17,10 @@ public static class TokenCostCalculator
     /// Mythos 5.1, Fable 5.2 and Mythos 5.2 charge a fortieth, so every entry carries its own
     /// figure instead of sharing one multiplier.
     /// <para>
-    /// Transcripts record cache creation as a single number and never say whether it was a
-    /// five-minute or a one-hour write, so the five-minute price is used throughout. A one-hour
-    /// write costs roughly twice as much, which is one reason the total reads low against
-    /// Anthropic's own usage reporting.
+    /// Cache writes are priced by lifetime. A one-hour write costs twice the base input price
+    /// on every model, against 1.25 times for a five-minute write (Anthropic's pricing page,
+    /// checked 2026-12-11). Transcripts split cache creation into the two lifetimes in
+    /// <c>usage.cache_creation</c>; where they do not, the write is priced as five-minute.
     /// </para>
     /// <para>
     /// Haiku 5.5 is priced in two tiers, by whether a prompt exceeds 100,000 tokens. Cost is
@@ -30,31 +30,31 @@ public static class TokenCostCalculator
     /// </remarks>
     private static readonly (string Match, ModelPricing Pricing)[] Prices =
     [
-        ("fable-5-2", new ModelPricing(8.00, 10.00, 0.20, 40.00)),
-        ("mythos-5-2", new ModelPricing(8.00, 10.00, 0.20, 40.00)),
-        ("fable-5-1", new ModelPricing(10.00, 12.50, 0.25, 50.00)),
-        ("mythos-5-1", new ModelPricing(10.00, 12.50, 0.25, 50.00)),
-        ("fable-5", new ModelPricing(10.00, 12.50, 1.00, 50.00)),
-        ("mythos-5", new ModelPricing(10.00, 12.50, 1.00, 50.00)),
+        ("fable-5-2", new ModelPricing(8.00, 10.00, 16.00, 0.20, 40.00)),
+        ("mythos-5-2", new ModelPricing(8.00, 10.00, 16.00, 0.20, 40.00)),
+        ("fable-5-1", new ModelPricing(10.00, 12.50, 20.00, 0.25, 50.00)),
+        ("mythos-5-1", new ModelPricing(10.00, 12.50, 20.00, 0.25, 50.00)),
+        ("fable-5", new ModelPricing(10.00, 12.50, 20.00, 1.00, 50.00)),
+        ("mythos-5", new ModelPricing(10.00, 12.50, 20.00, 1.00, 50.00)),
 
-        ("opus-5-5", new ModelPricing(4.00, 5.00, 0.20, 20.00)),
-        ("opus-5", new ModelPricing(5.00, 6.25, 0.50, 25.00)),
-        ("opus-4-8", new ModelPricing(5.00, 6.25, 0.50, 25.00)),
-        ("opus-4-7", new ModelPricing(5.00, 6.25, 0.50, 25.00)),
-        ("opus-4-6", new ModelPricing(5.00, 6.25, 0.50, 25.00)),
-        ("opus-4-5", new ModelPricing(5.00, 6.25, 0.50, 25.00)),
-        ("opus-4-1", new ModelPricing(15.00, 18.75, 1.50, 75.00)),
-        ("opus-4-2025", new ModelPricing(15.00, 18.75, 1.50, 75.00)),
+        ("opus-5-5", new ModelPricing(4.00, 5.00, 8.00, 0.20, 20.00)),
+        ("opus-5", new ModelPricing(5.00, 6.25, 10.00, 0.50, 25.00)),
+        ("opus-4-8", new ModelPricing(5.00, 6.25, 10.00, 0.50, 25.00)),
+        ("opus-4-7", new ModelPricing(5.00, 6.25, 10.00, 0.50, 25.00)),
+        ("opus-4-6", new ModelPricing(5.00, 6.25, 10.00, 0.50, 25.00)),
+        ("opus-4-5", new ModelPricing(5.00, 6.25, 10.00, 0.50, 25.00)),
+        ("opus-4-1", new ModelPricing(15.00, 18.75, 30.00, 1.50, 75.00)),
+        ("opus-4-2025", new ModelPricing(15.00, 18.75, 30.00, 1.50, 75.00)),
 
-        ("sonnet-5-5", new ModelPricing(2.00, 2.50, 0.10, 10.00)),
-        ("sonnet-5", new ModelPricing(2.00, 2.50, 0.20, 10.00)),
-        ("sonnet-4-6", new ModelPricing(3.00, 3.75, 0.30, 15.00)),
-        ("sonnet-4-5", new ModelPricing(3.00, 3.75, 0.30, 15.00)),
-        ("sonnet-4", new ModelPricing(3.00, 3.75, 0.30, 15.00)),
+        ("sonnet-5-5", new ModelPricing(2.00, 2.50, 4.00, 0.10, 10.00)),
+        ("sonnet-5", new ModelPricing(2.00, 2.50, 4.00, 0.20, 10.00)),
+        ("sonnet-4-6", new ModelPricing(3.00, 3.75, 6.00, 0.30, 15.00)),
+        ("sonnet-4-5", new ModelPricing(3.00, 3.75, 6.00, 0.30, 15.00)),
+        ("sonnet-4", new ModelPricing(3.00, 3.75, 6.00, 0.30, 15.00)),
 
-        ("haiku-5-5", new ModelPricing(0.10, 0.125, 0.01, 0.50)),
-        ("haiku-4-5", new ModelPricing(1.00, 1.25, 0.10, 5.00)),
-        ("haiku-3-5", new ModelPricing(0.80, 1.00, 0.08, 4.00)),
+        ("haiku-5-5", new ModelPricing(0.10, 0.125, 0.20, 0.01, 0.50)),
+        ("haiku-4-5", new ModelPricing(1.00, 1.25, 2.00, 0.10, 5.00)),
+        ("haiku-3-5", new ModelPricing(0.80, 1.00, 1.60, 0.08, 4.00)),
     ];
 
     /// <summary>
@@ -69,21 +69,23 @@ public static class TokenCostCalculator
     /// </summary>
     private static readonly (string Family, ModelPricing Pricing)[] FamilyFallbacks =
     [
-        ("fable", new ModelPricing(8.00, 10.00, 0.20, 40.00)),
-        ("mythos", new ModelPricing(8.00, 10.00, 0.20, 40.00)),
-        ("opus", new ModelPricing(4.00, 5.00, 0.20, 20.00)),
-        ("sonnet", new ModelPricing(2.00, 2.50, 0.10, 10.00)),
-        ("haiku", new ModelPricing(0.10, 0.125, 0.01, 0.50)),
+        ("fable", new ModelPricing(8.00, 10.00, 16.00, 0.20, 40.00)),
+        ("mythos", new ModelPricing(8.00, 10.00, 16.00, 0.20, 40.00)),
+        ("opus", new ModelPricing(4.00, 5.00, 8.00, 0.20, 20.00)),
+        ("sonnet", new ModelPricing(2.00, 2.50, 4.00, 0.10, 10.00)),
+        ("haiku", new ModelPricing(0.10, 0.125, 0.20, 0.01, 0.50)),
     ];
 
     /// <summary>
     /// Prices used when the model is unknown or absent. Sonnet is the middle of the lineup and
     /// the most likely answer for an id this table does not recognise.
     /// </summary>
-    private static readonly ModelPricing UnknownModelPricing = new(2.00, 2.50, 0.10, 10.00);
+    private static readonly ModelPricing UnknownModelPricing = new(2.00, 2.50, 4.00, 0.10, 10.00);
 
     /// <summary>
-    /// Calculates the estimated cost in USD from token counts and model name.
+    /// Calculates the estimated cost in USD from token counts and model name, pricing every
+    /// cache write as a five-minute write. Use the overload with a one-hour split when the
+    /// transcript provides one.
     /// </summary>
     /// <param name="inputTokens">Total input tokens.</param>
     /// <param name="outputTokens">Total output tokens.</param>
@@ -97,15 +99,36 @@ public static class TokenCostCalculator
         long cacheCreationTokens,
         long cacheReadTokens,
         string? model)
+        => Calculate(inputTokens, outputTokens, cacheCreationTokens, 0, cacheReadTokens, model);
+
+    /// <summary>
+    /// Calculates the estimated cost in USD from token counts and model name, pricing
+    /// five-minute and one-hour cache writes separately.
+    /// </summary>
+    /// <param name="inputTokens">Total input tokens.</param>
+    /// <param name="outputTokens">Total output tokens.</param>
+    /// <param name="cacheWrite5mTokens">Cache creation tokens written to the five-minute cache.</param>
+    /// <param name="cacheWrite1hTokens">Cache creation tokens written to the one-hour cache.</param>
+    /// <param name="cacheReadTokens">Total cache read input tokens.</param>
+    /// <param name="model">The model name (e.g. "claude-opus-5-5").</param>
+    /// <returns>Estimated cost in USD.</returns>
+    public static double Calculate(
+        long inputTokens,
+        long outputTokens,
+        long cacheWrite5mTokens,
+        long cacheWrite1hTokens,
+        long cacheReadTokens,
+        string? model)
     {
         var pricing = GetPricing(model);
 
         var inputCost = inputTokens * pricing.Input / PerMillionDivisor;
         var outputCost = outputTokens * pricing.Output / PerMillionDivisor;
-        var cacheCreationCost = cacheCreationTokens * pricing.CacheWrite / PerMillionDivisor;
+        var cacheWrite5mCost = cacheWrite5mTokens * pricing.CacheWrite / PerMillionDivisor;
+        var cacheWrite1hCost = cacheWrite1hTokens * pricing.CacheWrite1h / PerMillionDivisor;
         var cacheReadCost = cacheReadTokens * pricing.CacheRead / PerMillionDivisor;
 
-        return inputCost + outputCost + cacheCreationCost + cacheReadCost;
+        return inputCost + outputCost + cacheWrite5mCost + cacheWrite1hCost + cacheReadCost;
     }
 
     /// <summary>
@@ -155,11 +178,13 @@ public static class TokenCostCalculator
     /// </summary>
     /// <param name="Input">Base input price.</param>
     /// <param name="CacheWrite">Five-minute prompt-cache write price.</param>
+    /// <param name="CacheWrite1h">One-hour prompt-cache write price.</param>
     /// <param name="CacheRead">Cache hit and refresh price.</param>
     /// <param name="Output">Output price.</param>
     private sealed record ModelPricing(
         double Input,
         double CacheWrite,
+        double CacheWrite1h,
         double CacheRead,
         double Output);
 }

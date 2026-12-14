@@ -130,6 +130,52 @@ public sealed class TokenCostCalculatorTests
     }
 
     [Theory]
+    [InlineData("claude-fable-5-2", 16.00)]
+    [InlineData("claude-fable-5-1", 20.00)]
+    [InlineData("claude-fable-5", 20.00)]
+    [InlineData("claude-opus-5-5", 8.00)]
+    [InlineData("claude-opus-5", 10.00)]
+    [InlineData("claude-opus-4-8", 10.00)]
+    [InlineData("claude-opus-4-1-20250805", 30.00)]
+    [InlineData("claude-sonnet-5-5", 4.00)]
+    [InlineData("claude-sonnet-5", 4.00)]
+    [InlineData("claude-sonnet-4-6", 6.00)]
+    [InlineData("claude-haiku-5-5", 0.20)]
+    [InlineData("claude-haiku-4-5", 2.00)]
+    public void Calculate_PricesOneHourCacheWritePerMillion_ByModel(
+        string model,
+        double expectedCost)
+    {
+        // Act
+        var cost = Kanban.Helpers.TokenCostCalculator.Calculate(
+            inputTokens: 0,
+            outputTokens: 0,
+            cacheWrite5mTokens: 0,
+            cacheWrite1hTokens: 1_000_000,
+            cacheReadTokens: 0,
+            model: model);
+
+        // Assert
+        cost.Should().BeApproximately(expectedCost, 1e-9);
+    }
+
+    [Fact]
+    public void Calculate_PricesEachCacheLifetimeAtItsOwnRate()
+    {
+        // Act - Opus 5.5: half a million tokens to each cache
+        var cost = Kanban.Helpers.TokenCostCalculator.Calculate(
+            inputTokens: 0,
+            outputTokens: 0,
+            cacheWrite5mTokens: 500_000,
+            cacheWrite1hTokens: 500_000,
+            cacheReadTokens: 0,
+            model: "claude-opus-5-5");
+
+        // Assert - 0.5 × $5 + 0.5 × $8
+        cost.Should().BeApproximately(6.50, 1e-9);
+    }
+
+    [Theory]
     [InlineData("claude-opus-5-5", 0.05)]
     [InlineData("claude-sonnet-5-5", 0.05)]
     [InlineData("claude-fable-5-1", 0.025)]

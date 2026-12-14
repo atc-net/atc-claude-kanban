@@ -11,6 +11,7 @@ public sealed class SessionActivityService
     private const int TailReadSize = 32768;
     private const double ThinkingThresholdSeconds = 15;
     private const double IdleThresholdSeconds = 60;
+    private const string CostStatePrefix = "{\"type\":\"cost-state\"";
 
     private readonly string claudeDir;
     private readonly IMemoryCache cache;
@@ -430,6 +431,7 @@ public sealed class SessionActivityService
         var perModel = new Dictionary<string, ModelAccumulator>(StringComparer.Ordinal);
         var seenMessageIds = new HashSet<string>(StringComparer.Ordinal);
         long contextTokens = 0;
+        string? lastCostStateLine = null;
 
         try
         {
@@ -451,6 +453,13 @@ public sealed class SessionActivityService
                     continue;
                 }
 
+                // Claude Code rewrites its running session cost as it goes; the last entry wins
+                if (line.StartsWith(CostStatePrefix, StringComparison.Ordinal))
+                {
+                    lastCostStateLine = line;
+                    continue;
+                }
+
                 // Quick check: skip lines without "usage" to avoid parsing every line
                 if (!line.Contains("\"usage\"", StringComparison.Ordinal))
                 {
@@ -465,7 +474,49 @@ public sealed class SessionActivityService
             // Return what we have
         }
 
-        return BuildUsage(perModel, contextTokens);
+        var usage = BuildUsage(perModel, contextTokens);
+        usage.RecordedCostUsd = ReadRecordedCost(lastCostStateLine);
+        return usage;
+    }
+
+    /// <summary>
+    /// Reads the session cost from a <c>cost-state</c> entry. Returns null when there is no
+    /// entry, it cannot be parsed, it has no total, or it says a model's cost is unknown (its
+    /// total would then leave that model out).
+    /// </summary>
+    /// <param name="costStateLine">The transcript's last <c>cost-state</c> line, if any.</param>
+    /// <returns>The recorded total in USD, or null.</returns>
+    internal static double? ReadRecordedCost(string? costStateLine)
+    {
+        if (costStateLine is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(costStateLine);
+            var root = doc.RootElement;
+
+            if (root.TryGetProperty("hasUnknownModelCost", out var unknownEl) &&
+                unknownEl.ValueKind == JsonValueKind.True)
+            {
+                return null;
+            }
+
+            if (!root.TryGetProperty("totalCostUSD", out var totalEl) ||
+                totalEl.ValueKind != JsonValueKind.Number)
+            {
+                return null;
+            }
+
+            var total = totalEl.GetDouble();
+            return total >= 0 ? total : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     private static SessionTokenUsage BuildUsage(
@@ -490,7 +541,8 @@ public sealed class SessionActivityService
             var modelCost = TokenCostCalculator.Calculate(
                 accumulator.InputTokens,
                 accumulator.OutputTokens,
-                accumulator.CacheCreationTokens,
+                accumulator.CacheCreationTokens - accumulator.CacheWrite1hTokens,
+                accumulator.CacheWrite1hTokens,
                 accumulator.CacheReadTokens,
                 modelName);
 
@@ -552,6 +604,8 @@ public sealed class SessionActivityService
             var blockCacheCreation = ReadLong(usageEl, "cache_creation_input_tokens");
             var blockCacheRead = ReadLong(usageEl, "cache_read_input_tokens");
 
+            var blockCacheWrite1h = ReadOneHourCacheWrite(usageEl, blockCacheCreation);
+
             // One assistant message can span several internal API requests, listed in
             // a nested "iterations" array. The top-level input/output only reflect the
             // last request, so sum input/output across iterations to recover the billed
@@ -559,15 +613,12 @@ public sealed class SessionActivityService
             // so they are kept from the top-level and not summed.
             var (countedInput, countedOutput) = SumIterationsOrDefault(usageEl, blockInput, blockOutput);
 
-            if (!perModel.TryGetValue(model, out var accumulator))
-            {
-                accumulator = new ModelAccumulator();
-                perModel[model] = accumulator;
-            }
+            var accumulator = GetOrAddAccumulator(perModel, model);
 
             accumulator.InputTokens += countedInput;
             accumulator.OutputTokens += countedOutput;
             accumulator.CacheCreationTokens += blockCacheCreation;
+            accumulator.CacheWrite1hTokens += blockCacheWrite1h;
             accumulator.CacheReadTokens += blockCacheRead;
 
             // Context size of a turn = its prompt tokens (input + cache) for a single
@@ -583,6 +634,39 @@ public sealed class SessionActivityService
         {
             // Skip malformed lines
         }
+    }
+
+    private static ModelAccumulator GetOrAddAccumulator(
+        Dictionary<string, ModelAccumulator> perModel,
+        string model)
+    {
+        if (!perModel.TryGetValue(model, out var accumulator))
+        {
+            accumulator = new ModelAccumulator();
+            perModel[model] = accumulator;
+        }
+
+        return accumulator;
+    }
+
+    /// <summary>
+    /// Returns the part of a usage block's cache creation that went to the one-hour cache. The
+    /// flat <c>cache_creation_input_tokens</c> covers both lifetimes, and the nested
+    /// <c>cache_creation</c> split says how much of it was a one-hour write, which costs more.
+    /// Whatever the split does not account for, including all of it when there is no split,
+    /// is priced as a five-minute write.
+    /// </summary>
+    private static long ReadOneHourCacheWrite(
+        JsonElement usageEl,
+        long flatCacheCreation)
+    {
+        if (!usageEl.TryGetProperty("cache_creation", out var cacheCreationEl) ||
+            cacheCreationEl.ValueKind != JsonValueKind.Object)
+        {
+            return 0;
+        }
+
+        return System.Math.Min(ReadLong(cacheCreationEl, "ephemeral_1h_input_tokens"), flatCacheCreation);
     }
 
     /// <summary>
@@ -634,6 +718,8 @@ public sealed class SessionActivityService
         public long OutputTokens { get; set; }
 
         public long CacheCreationTokens { get; set; }
+
+        public long CacheWrite1hTokens { get; set; }
 
         public long CacheReadTokens { get; set; }
 
