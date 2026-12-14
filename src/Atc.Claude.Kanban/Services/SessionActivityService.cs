@@ -926,6 +926,14 @@ public sealed class SessionActivityService
     {
         await using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
         var position = stream.Length;
+
+        // A transcript trimmed in place (CLAUDE_CODE_TRANSCRIPT_LOCAL_GC) is shorter than the
+        // floor an earlier scan left; what it holds now was never scanned, so start over.
+        if (position < floor)
+        {
+            floor = 0;
+        }
+
         var scannedLength = -1L;
         var succeededIds = new HashSet<string>(StringComparer.Ordinal);
         var carry = Array.Empty<byte>();
