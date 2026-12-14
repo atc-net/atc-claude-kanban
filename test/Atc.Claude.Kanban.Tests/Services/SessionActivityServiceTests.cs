@@ -368,6 +368,45 @@ public sealed class SessionActivityServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task GetTokenUsage_HasNoRecordedCost_WhenABilledTurnFollowsTheLastCostState()
+    {
+        // Arrange - a resumed session keeps working after the cost-state its last run wrote,
+        // so that total no longer covers the session; a turn with no tokens changes nothing
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var projectDir = Path.Combine(tempDir, "projects", "hash-stale-cost-state");
+        Directory.CreateDirectory(projectDir);
+
+        await File.WriteAllTextAsync(
+            Path.Combine(projectDir, "session-stale.jsonl"),
+            string.Join(
+                "\n",
+                AssistantLine("msg_before", "claude-opus-5-5", 1_000),
+                JsonSerializer.Serialize(new { type = "cost-state", totalCostUSD = 1.25, hasUnknownModelCost = false }),
+                AssistantLine("msg_empty", "<synthetic>", 0)),
+            cancellationToken);
+
+        await File.WriteAllTextAsync(
+            Path.Combine(projectDir, "session-resumed.jsonl"),
+            string.Join(
+                "\n",
+                AssistantLine("msg_before", "claude-opus-5-5", 1_000),
+                JsonSerializer.Serialize(new { type = "cost-state", totalCostUSD = 1.25, hasUnknownModelCost = false }),
+                AssistantLine("msg_after", "claude-opus-5-5", 2_000)),
+            cancellationToken);
+
+        var service = new SessionActivityService(tempDir, cache);
+
+        // Act
+        var unchanged = await service.GetTokenUsageAsync("session-stale", cancellationToken);
+        var resumed = await service.GetTokenUsageAsync("session-resumed", cancellationToken);
+
+        // Assert
+        unchanged!.RecordedCostUsd.Should().Be(1.25);
+        resumed!.RecordedCostUsd.Should().BeNull();
+        resumed.CostUsd.Should().BeGreaterThan(0);
+    }
+
+    [Fact]
     public async Task GetTokenUsage_HasNoRecordedCost_WhenTheTranscriptHasNoCostState()
     {
         // Arrange

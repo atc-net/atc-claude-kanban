@@ -472,28 +472,7 @@ public sealed class SessionActivityService
                     continue;
                 }
 
-                // Claude Code rewrites its running session cost as it goes; the last entry wins
-                if (line.StartsWith(CostStatePrefix, StringComparison.Ordinal))
-                {
-                    lastCostStateLine = line;
-                    continue;
-                }
-
-                // A compaction entry has no usage block, so it must be caught before the check below.
-                // The marker can also appear in a message that quotes one, which still counts below.
-                if (line.Contains(CompactBoundaryMarker, StringComparison.Ordinal) &&
-                    TryReadCompaction(line, latestTurn.Model, compactions))
-                {
-                    continue;
-                }
-
-                // Quick check: skip lines without "usage" to avoid parsing every line
-                if (!line.Contains("\"usage\"", StringComparison.Ordinal))
-                {
-                    continue;
-                }
-
-                AccumulateFromLine(line, perModel, seenMessageIds, latestTurn);
+                lastCostStateLine = ScanUsageLine(line, lastCostStateLine, perModel, seenMessageIds, latestTurn, compactions);
             }
         }
         catch (IOException)
@@ -506,6 +485,45 @@ public sealed class SessionActivityService
         usage.ContextWindowTokens = ContextWindowResolver.GetWindowTokens(latestTurn.Model, latestTurn.ContextTokens);
         usage.RecordedCostUsd = ReadRecordedCost(lastCostStateLine);
         return usage;
+    }
+
+    /// <summary>
+    /// Applies one transcript line to the usage scan and returns the <c>cost-state</c> line that
+    /// still holds after it.
+    /// </summary>
+    private static string? ScanUsageLine(
+        string line,
+        string? lastCostStateLine,
+        Dictionary<string, ModelAccumulator> perModel,
+        HashSet<string> seenMessageIds,
+        LatestTurn latestTurn,
+        List<CompactionSample> compactions)
+    {
+        // Claude Code rewrites its running session cost as it goes; the last entry wins
+        if (line.StartsWith(CostStatePrefix, StringComparison.Ordinal))
+        {
+            return line;
+        }
+
+        // A compaction entry has no usage block, so it must be caught before the check below.
+        // The marker can also appear in a message that quotes one, which still counts below.
+        if (line.Contains(CompactBoundaryMarker, StringComparison.Ordinal) &&
+            TryReadCompaction(line, latestTurn.Model, compactions))
+        {
+            return lastCostStateLine;
+        }
+
+        // Quick check: skip lines without "usage" to avoid parsing every line
+        if (!line.Contains("\"usage\"", StringComparison.Ordinal))
+        {
+            return lastCostStateLine;
+        }
+
+        // A cost-state is written when a run ends or pauses, so a session resumed after one
+        // bills turns it does not cover; only a cost-state that no billed turn follows holds.
+        return AccumulateFromLine(line, perModel, seenMessageIds, latestTurn)
+            ? null
+            : lastCostStateLine;
     }
 
     /// <summary>
@@ -601,7 +619,11 @@ public sealed class SessionActivityService
         return usage;
     }
 
-    private static void AccumulateFromLine(
+    /// <summary>
+    /// Adds a line's usage block to its model's totals, once per message id, and tracks the
+    /// latest turn's context. Returns true when the line added billed tokens.
+    /// </summary>
+    private static bool AccumulateFromLine(
         string line,
         Dictionary<string, ModelAccumulator> perModel,
         HashSet<string> seenMessageIds,
@@ -614,13 +636,13 @@ public sealed class SessionActivityService
 
             if (!root.TryGetProperty("message", out var msgEl))
             {
-                return;
+                return false;
             }
 
             if (IsDuplicateMessage(msgEl, seenMessageIds) ||
                 !msgEl.TryGetProperty("usage", out var usageEl))
             {
-                return;
+                return false;
             }
 
             var model = msgEl.TryGetProperty("model", out var modelEl) &&
@@ -635,11 +657,8 @@ public sealed class SessionActivityService
 
             var blockCacheWrite1h = ReadOneHourCacheWrite(usageEl, blockCacheCreation);
 
-            // One assistant message can span several internal API requests, listed in
-            // a nested "iterations" array. The top-level input/output only reflect the
-            // last request, so sum input/output across iterations to recover the billed
-            // amount. Cache read/creation are per-message (identical across iterations),
-            // so they are kept from the top-level and not summed.
+            // One message can span several API requests ("iterations"); the top-level input/output
+            // reflect only the last, so they are summed. Cache read/creation are per-message.
             var (countedInput, countedOutput) = SumIterationsOrDefault(usageEl, blockInput, blockOutput);
 
             var accumulator = GetOrAddAccumulator(perModel, model);
@@ -659,10 +678,13 @@ public sealed class SessionActivityService
                 latestTurn.ContextTokens = blockContext;
                 latestTurn.Model = model.Length == 0 ? null : model;
             }
+
+            return countedInput + countedOutput + blockCacheCreation + blockCacheRead > 0;
         }
         catch (JsonException)
         {
             // Skip malformed lines
+            return false;
         }
     }
 
