@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.23.0](https://github.com/atc-net/atc-claude-kanban/compare/v1.22.0...v1.23.0) (2026-12-14)
+
+
+### New features
+
+* size the context bar from the model and mark where auto-compaction fires ([e0c53f6](https://github.com/atc-net/atc-claude-kanban/commit/e0c53f6e2da94b941f3332848ebd794c0f738ac9))
+
+
+### Bug fixes
+
+* ignore a recorded session cost that later turns have outgrown ([0e79c7d](https://github.com/atc-net/atc-claude-kanban/commit/0e79c7dc00156cd021b459ab96292ed50bf4a89d))
+* price one-hour cache writes and show Claude Code's recorded session cost ([32d1fd9](https://github.com/atc-net/atc-claude-kanban/commit/32d1fd90c121b04e48d5f03e6bd6b97e678702d1))
+* show a session's latest title and rescan a trimmed transcript for task creates ([065582d](https://github.com/atc-net/atc-claude-kanban/commit/065582de37cd6338f1bc3d45b8b850f0e44fcd73))
+* widen transcript tail reads and use live-session status for activity ([78b2f41](https://github.com/atc-net/atc-claude-kanban/commit/78b2f41fb7fc1322037381e866800b1b7ae813f4))
+
 ## [1.22.0](https://github.com/atc-net/atc-claude-kanban/compare/v1.21.1...v1.22.0) (2026-12-09)
 
 
