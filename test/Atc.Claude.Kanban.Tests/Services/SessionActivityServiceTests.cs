@@ -336,6 +336,164 @@ public sealed class SessionActivityServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task GetTokenUsage_TakesTheRecordedCostFromTheLastCostStateEntry()
+    {
+        // Arrange - Claude Code rewrites cost-state as the session runs; the last one wins
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var projectDir = Path.Combine(tempDir, "projects", "hash-cost-state");
+        Directory.CreateDirectory(projectDir);
+
+        await File.WriteAllTextAsync(
+            Path.Combine(projectDir, "session-cs.jsonl"),
+            string.Join(
+                "\n",
+                JsonSerializer.Serialize(new { type = "cost-state", totalCostUSD = 1.25, hasUnknownModelCost = false }),
+                JsonSerializer.Serialize(new
+                {
+                    type = "assistant",
+                    message = new { id = "msg_cs", model = "claude-opus-4-8", content = new[] { new { type = "text", text = "ok" } }, usage = new { input_tokens = 10, output_tokens = 5 } },
+                }),
+                JsonSerializer.Serialize(new { type = "cost-state", totalCostUSD = 3.5, hasUnknownModelCost = false })),
+            cancellationToken);
+
+        var service = new SessionActivityService(tempDir, cache);
+
+        // Act
+        var usage = await service.GetTokenUsageAsync("session-cs", cancellationToken);
+
+        // Assert - the estimate is still computed from the transcript alone
+        usage.Should().NotBeNull();
+        usage!.RecordedCostUsd.Should().Be(3.5);
+        usage.TotalTokens.Should().Be(15);
+    }
+
+    [Fact]
+    public async Task GetTokenUsage_HasNoRecordedCost_WhenTheTranscriptHasNoCostState()
+    {
+        // Arrange
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var projectDir = Path.Combine(tempDir, "projects", "hash-no-cost-state");
+        Directory.CreateDirectory(projectDir);
+
+        await File.WriteAllTextAsync(
+            Path.Combine(projectDir, "session-ncs.jsonl"),
+            JsonSerializer.Serialize(new
+            {
+                type = "assistant",
+                message = new { id = "msg_ncs", model = "claude-opus-4-8", content = new[] { new { type = "text", text = "ok" } }, usage = new { input_tokens = 10, output_tokens = 5 } },
+            }),
+            cancellationToken);
+
+        var service = new SessionActivityService(tempDir, cache);
+
+        // Act
+        var usage = await service.GetTokenUsageAsync("session-ncs", cancellationToken);
+
+        // Assert
+        usage.Should().NotBeNull();
+        usage!.RecordedCostUsd.Should().BeNull();
+        usage.CostUsd.Should().BeGreaterThan(0);
+    }
+
+    [Theory]
+    [InlineData("{\"type\":\"cost-state\",\"totalCostUSD\":2.5,\"hasUnknownModelCost\":false}", 2.5)]
+    [InlineData("{\"type\":\"cost-state\",\"totalCostUSD\":2.5}", 2.5)]
+    [InlineData("{\"type\":\"cost-state\",\"totalCostUSD\":2.5,\"hasUnknownModelCost\":true}", null)]
+    [InlineData("{\"type\":\"cost-state\",\"hasUnknownModelCost\":false}", null)]
+    [InlineData("{\"type\":\"cost-state\",\"totalCostUSD\":\"2.5\"}", null)]
+    [InlineData("{\"type\":\"cost-state\",\"totalCostUSD\":-1}", null)]
+    [InlineData("{\"type\":\"cost-state\",\"totalCost", null)]
+    [InlineData(null, null)]
+    public void ReadRecordedCost_ReturnsTheTotal_OnlyWhenItIsComplete(
+        string? costStateLine,
+        double? expected)
+        => SessionActivityService.ReadRecordedCost(costStateLine).Should().Be(expected);
+
+    [Fact]
+    public async Task GetTokenUsage_LeavesOutAModelWithNoTokens()
+    {
+        // Arrange - Claude Code writes some replies under the model "<synthetic>" with an
+        // all-zero usage block; it must not add an empty row to the per-model breakdown
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var projectDir = Path.Combine(tempDir, "projects", "hash-synthetic");
+        Directory.CreateDirectory(projectDir);
+
+        await File.WriteAllTextAsync(
+            Path.Combine(projectDir, "session-syn.jsonl"),
+            string.Join(
+                "\n",
+                JsonSerializer.Serialize(new
+                {
+                    type = "assistant",
+                    message = new { id = "msg_syn", model = "<synthetic>", content = new[] { new { type = "text", text = "No response requested." } }, usage = new { input_tokens = 0, output_tokens = 0, cache_creation_input_tokens = 0, cache_read_input_tokens = 0 } },
+                }),
+                JsonSerializer.Serialize(new
+                {
+                    type = "assistant",
+                    message = new { id = "msg_real", model = "claude-opus-4-8", content = new[] { new { type = "text", text = "ok" } }, usage = new { input_tokens = 10, output_tokens = 5 } },
+                })),
+            cancellationToken);
+
+        var service = new SessionActivityService(tempDir, cache);
+
+        // Act
+        var usage = await service.GetTokenUsageAsync("session-syn", cancellationToken);
+
+        // Assert
+        usage.Should().NotBeNull();
+        usage!.Models.Should().ContainSingle().Which.Model.Should().Be("claude-opus-4-8");
+        usage.Model.Should().Be("claude-opus-4-8");
+    }
+
+    [Theory]
+    [InlineData(1_000_000L, 10.00)]
+    [InlineData(400_000L, 7.75)]
+    [InlineData(null, 6.25)]
+    public async Task GetTokenUsage_PricesOneHourCacheWritesFromTheNestedSplit(
+        long? oneHourTokens,
+        double expectedCost)
+    {
+        // Arrange - one Opus 4.8 turn writing a million cache tokens ($6.25 five-minute,
+        // $10 one-hour). A split that covers only part of the flat figure leaves the rest
+        // at the five-minute price, and a block with no split is all five-minute.
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var projectDir = Path.Combine(tempDir, "projects", "hash-cache-ttl");
+        Directory.CreateDirectory(projectDir);
+
+        var usageBlock = new Dictionary<string, object>(StringComparer.Ordinal)
+        {
+            ["input_tokens"] = 0,
+            ["output_tokens"] = 0,
+            ["cache_read_input_tokens"] = 0,
+            ["cache_creation_input_tokens"] = 1_000_000,
+        };
+
+        if (oneHourTokens is not null)
+        {
+            usageBlock["cache_creation"] = new { ephemeral_5m_input_tokens = 0, ephemeral_1h_input_tokens = oneHourTokens.Value };
+        }
+
+        await File.WriteAllTextAsync(
+            Path.Combine(projectDir, "session-ttl.jsonl"),
+            JsonSerializer.Serialize(new
+            {
+                type = "assistant",
+                message = new { id = "msg_ttl", model = "claude-opus-4-8", content = new[] { new { type = "text", text = "ok" } }, usage = usageBlock },
+            }),
+            cancellationToken);
+
+        var service = new SessionActivityService(tempDir, cache);
+
+        // Act
+        var usage = await service.GetTokenUsageAsync("session-ttl", cancellationToken);
+
+        // Assert - the displayed cache-write total stays the flat figure
+        usage.Should().NotBeNull();
+        usage!.CostUsd.Should().BeApproximately(expectedCost, 1e-9);
+        usage.CacheCreationTokens.Should().Be(1_000_000);
+    }
+
+    [Fact]
     public void DeriveStatus_ReturnsThinking_WhenToolResultIsBuriedUnderSidecarEntries()
     {
         // A tool result is the signal that work is in flight, even though Claude Code

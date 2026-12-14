@@ -3863,6 +3863,11 @@
       font-size: 11px;
     }
 
+    .tool-stats-table tr.usage-other td {
+      color: var(--text-muted);
+      font-style: italic;
+    }
+
     /* #region COLOR THEMES ---------------------------------------------------- */
     /* theme picker: palette icon button + custom popover with per-theme swatches.
        Palettes below override the same design tokens as :root / body.light, so
@@ -5961,13 +5966,19 @@
 
     function renderTokenBar(tokenUsage) {
       if (!tokenUsage) return '';
-      const cost = tokenUsage.costUsd || 0;
+      // Claude Code's own recorded figure covers subagents and side calls too; the estimate
+      // only covers this transcript, so it is the fallback and is marked with a tilde.
+      const isRecorded = tokenUsage.recordedCostUsd != null;
+      const cost = isRecorded ? tokenUsage.recordedCostUsd : (tokenUsage.costUsd || 0);
       if (cost < 0.01) return '';
       const costClass = cost < 2 ? 'cost-low' : cost < 10 ? 'cost-medium' : cost < 25 ? 'cost-high' : 'cost-critical';
       const totalTokens = tokenUsage.totalTokens || 0;
-      const costDisplay = `~$${cost.toFixed(2)}`;
+      const costDisplay = `${isRecorded ? '' : '~'}$${cost.toFixed(2)}`;
+      const costTitle = isRecorded
+        ? 'Recorded by Claude Code, including subagents, at list prices — not an actual charge'
+        : 'Estimated from list prices for this transcript — not an actual charge';
       const tokenDisplay = totalTokens > 1000000 ? `${(totalTokens / 1000000).toFixed(1)}M` : totalTokens > 1000 ? `${(totalTokens / 1000).toFixed(0)}K` : String(totalTokens);
-      return `<div class="token-info"><span>${tokenDisplay} tokens</span><span class="${costClass}" title="Estimated cost based on token usage — not an actual charge">${costDisplay}</span></div>`;
+      return `<div class="token-info"><span>${tokenDisplay} tokens</span><span class="${costClass}" title="${costTitle}">${costDisplay}</span></div>`;
     }
 
     // Live means "doing something right now", and only the transcript can say that. An error
@@ -8010,6 +8021,7 @@
       const allRows = data.rows || [];
       const lead = allRows.find((row) => row.kind === 'session');
       const agents = allRows.filter((row) => row.kind === 'agent');
+      const others = allRows.filter((row) => row.kind === 'other');
       // Cache read is ~98% of a session's raw token count, so a single total hides the
       // mix. Break each participant's usage into the four billed components per model,
       // grouped under a counted subheader (Lead session / Subagents) like /usage.
@@ -8056,13 +8068,22 @@
           .map((model, index) => modelRowHtml(model, index === 0 ? `<span class="usage-agent-label">${escapeHtml(row.label)}</span>${usageWorkflowBadge(row)}${usageMeta(row)}` : ''))
           .join('')).join('');
       }
+      // The part of Claude Code's recorded cost no transcript accounts for (title generation,
+      // compaction): no token breakdown exists for it, only its cost.
+      bodyRows += others.map((row) => `<tr class="usage-other">
+        <td colspan="6">${escapeHtml(row.label)}</td>
+        <td>$${(row.costUsd || 0).toFixed(2)}</td>
+      </tr>`).join('');
+      const totalCostTitle = data.costIsRecorded
+        ? 'Recorded by Claude Code, including subagents, at list prices'
+        : 'Estimated from list prices';
       bodyRows += `<tr class="usage-total">
         <td>Total</td><td></td>
         <td>${formatTokens(totals.input)}</td>
         <td>${formatTokens(totals.output)}</td>
         <td>${formatTokens(totals.cacheRead)}</td>
         <td>${formatTokens(totals.cacheWrite)}</td>
-        <td>$${(data.totalCostUsd || 0).toFixed(2)}</td>
+        <td title="${totalCostTitle}">${data.costIsRecorded ? '' : '~'}$${(data.totalCostUsd || 0).toFixed(2)}</td>
       </tr>`;
       const header = '<tr><th>Participant</th><th>Model</th><th>In</th><th>Out</th><th>Cache R</th><th>Cache W</th><th>Cost</th></tr>';
       body.innerHTML = ctxHtml + `<table class="tool-stats-table usage-table"><thead>${header}</thead><tbody>${bodyRows}</tbody></table>`;

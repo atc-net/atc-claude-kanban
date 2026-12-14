@@ -6,6 +6,17 @@ namespace Atc.Claude.Kanban.Services;
 /// </summary>
 public sealed class UsageService
 {
+    /// <summary>
+    /// The label of the row that carries the part of Claude Code's recorded cost no
+    /// transcript accounts for.
+    /// </summary>
+    public const string OtherCallsLabel = "Other calls (titles, compaction, …)";
+
+    /// <summary>
+    /// The smallest difference worth a row: below half a cent it would display as $0.00.
+    /// </summary>
+    private const double MinimumOtherCallsCost = 0.005;
+
     private readonly SessionActivityService activityService;
     private readonly SubagentService subagentService;
 
@@ -63,7 +74,21 @@ public sealed class UsageService
             totalCost += row.CostUsd;
         }
 
-        return new UsageResponse(sessionId, lead.ContextTokens, rows, totalTokens, totalCost);
+        if (lead.RecordedCostUsd is not { } recordedCost)
+        {
+            return new UsageResponse(sessionId, lead.ContextTokens, rows, totalTokens, totalCost);
+        }
+
+        // Claude Code's own figure already includes every subagent, so it replaces the sum
+        // rather than adding to it. What it covers beyond the transcripts (title generation,
+        // compaction and other side calls) gets a row of its own so the column adds up.
+        var otherCost = recordedCost - totalCost;
+        if (otherCost >= MinimumOtherCallsCost)
+        {
+            rows.Add(new UsageRow(OtherCallsLabel, "other", Model: null, TotalTokens: 0, otherCost, Models: []));
+        }
+
+        return new UsageResponse(sessionId, lead.ContextTokens, rows, totalTokens, recordedCost, CostIsRecorded: true);
     }
 
     private static UsageRow ToRow(

@@ -167,4 +167,125 @@ public sealed class UsageServiceTests : IDisposable
         agentRow.ToolUses.Should().Be(2);
         agentRow.DurationMs.Should().Be(45_000);
     }
+
+    [Fact]
+    public async Task GetUsage_UsesTheRecordedTotal_AndShowsTheRemainderAsOtherCalls()
+    {
+        // Arrange - estimates: lead $5 (1M Opus 4.6 input) + subagent $3 (1M Sonnet 4.6 input).
+        // Claude Code recorded $10, which already includes the subagent.
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var service = await CreateSessionWithRecordedCostAsync("session-rc", CostStateLine(10.0, hasUnknownModelCost: false), cancellationToken);
+
+        // Act
+        var usage = await service.GetUsageAsync("session-rc", cancellationToken);
+
+        // Assert
+        usage.Should().NotBeNull();
+        usage!.CostIsRecorded.Should().BeTrue();
+        usage.TotalCostUsd.Should().BeApproximately(10.0, 1e-9);
+        usage.Rows.Should().HaveCount(3);
+
+        var otherRow = usage.Rows[2];
+        otherRow.Kind.Should().Be("other");
+        otherRow.Label.Should().Be(UsageService.OtherCallsLabel);
+        otherRow.CostUsd.Should().BeApproximately(2.0, 1e-9);
+        otherRow.TotalTokens.Should().Be(0);
+        usage.Rows.Sum(row => row.CostUsd).Should().BeApproximately(usage.TotalCostUsd, 1e-9);
+    }
+
+    [Fact]
+    public async Task GetUsage_KeepsTheRecordedTotal_WithoutAnOtherRow_WhenItIsBelowTheEstimates()
+    {
+        // Arrange - recorded $7 against $8 of estimates
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var service = await CreateSessionWithRecordedCostAsync("session-rl", CostStateLine(7.0, hasUnknownModelCost: false), cancellationToken);
+
+        // Act
+        var usage = await service.GetUsageAsync("session-rl", cancellationToken);
+
+        // Assert
+        usage.Should().NotBeNull();
+        usage!.CostIsRecorded.Should().BeTrue();
+        usage.TotalCostUsd.Should().BeApproximately(7.0, 1e-9);
+        usage.Rows.Should().NotContain(row => row.Kind == "other");
+    }
+
+    [Fact]
+    public async Task GetUsage_FallsBackToTheEstimates_WhenTheRecordedCostLeavesAModelOut()
+    {
+        // Arrange
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var service = await CreateSessionWithRecordedCostAsync("session-ru", CostStateLine(10.0, hasUnknownModelCost: true), cancellationToken);
+
+        // Act
+        var usage = await service.GetUsageAsync("session-ru", cancellationToken);
+
+        // Assert - the sum of the participants: $5 + $3
+        usage.Should().NotBeNull();
+        usage!.CostIsRecorded.Should().BeFalse();
+        usage.TotalCostUsd.Should().BeApproximately(8.0, 1e-9);
+        usage.Rows.Should().HaveCount(2);
+    }
+
+    private static string CostStateLine(
+        double totalCostUsd,
+        bool hasUnknownModelCost)
+        => JsonSerializer.Serialize(new
+        {
+            type = "cost-state",
+            sessionId = "synthetic",
+            totalCostUSD = totalCostUsd,
+            startTime = 0L,
+            modelUsage = new { },
+            hasUnknownModelCost,
+        });
+
+    private async Task<UsageService> CreateSessionWithRecordedCostAsync(
+        string sessionId,
+        string costStateLine,
+        CancellationToken cancellationToken)
+    {
+        var projectDir = Path.Combine(tempDir, "projects", "hash-" + sessionId);
+        Directory.CreateDirectory(projectDir);
+
+        await File.WriteAllTextAsync(
+            Path.Combine(projectDir, sessionId + ".jsonl"),
+            string.Join(
+                "\n",
+                JsonSerializer.Serialize(new
+                {
+                    type = "assistant",
+                    message = new
+                    {
+                        model = "claude-opus-4-6",
+                        content = new[] { new { type = "text", text = "lead" } },
+                        usage = new { input_tokens = 1_000_000, output_tokens = 0, cache_creation_input_tokens = 0, cache_read_input_tokens = 0 },
+                    },
+                }),
+                costStateLine),
+            cancellationToken);
+
+        var subagentsDir = Path.Combine(projectDir, sessionId, "subagents");
+        Directory.CreateDirectory(subagentsDir);
+        await File.WriteAllTextAsync(
+            Path.Combine(subagentsDir, "agent-rc1.jsonl"),
+            string.Join(
+                "\n",
+                JsonSerializer.Serialize(new { type = "user", slug = "explore", message = new { content = "go" } }),
+                JsonSerializer.Serialize(new
+                {
+                    type = "assistant",
+                    message = new
+                    {
+                        model = "claude-sonnet-4-6",
+                        content = new[] { new { type = "text", text = "sub" } },
+                        usage = new { input_tokens = 1_000_000, output_tokens = 0, cache_creation_input_tokens = 0, cache_read_input_tokens = 0 },
+                    },
+                })),
+            cancellationToken);
+
+        return new UsageService(
+            new SessionActivityService(tempDir, cache),
+            new SubagentService(tempDir, cache));
+    }
 }

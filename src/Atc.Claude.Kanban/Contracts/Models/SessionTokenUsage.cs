@@ -52,6 +52,17 @@ public sealed class SessionTokenUsage
     public double CostUsd { get; set; }
 
     /// <summary>
+    /// Gets or sets the session cost Claude Code recorded itself (the transcript's last
+    /// <c>cost-state</c> entry), or null when the transcript has none or it flags a model it
+    /// could not price. Unlike <see cref="CostUsd"/>, which is estimated from this transcript
+    /// alone, it already includes subagents and calls that never reach a transcript, such as
+    /// title generation and compaction.
+    /// </summary>
+    [JsonPropertyName("recordedCostUsd")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? RecordedCostUsd { get; set; }
+
+    /// <summary>
     /// Gets or sets the dominant model name (the model with the most tokens),
     /// used as the participant's headline label for cost calculation.
     /// </summary>
