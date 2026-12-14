@@ -9,9 +9,20 @@ public sealed class SessionService
 {
     private const int MetadataTailReadSize = 16384;
 
+    // Claude Code re-appends its title lines as a session runs, so the latest one always
+    // sits within this many bytes of the end; the tail read widens this far to find it.
+    private const int TitleTailReadSize = 65536;
+
     // A resumed session keeps writing to its original self-team's task list; the team's
     // createdAt is written at the owning session's boot, so match within this window.
     private const long SelfTeamBootWindowMs = 60_000;
+
+    private static readonly (string Prefix, string EntryType)[] TitleLinePrefixes =
+    [
+        ("{\"type\":\"custom-title\"", "custom-title"),
+        ("{\"type\":\"ai-title\"", "ai-title"),
+        ("{\"type\":\"agent-name\"", "agent-name"),
+    ];
 
     private readonly ConcurrentDictionary<string, SessionInfo> sessionSnapshots = new(StringComparer.Ordinal);
 
@@ -1002,122 +1013,136 @@ public sealed class SessionService
         }
 
         // A /goal is often set deep in a session (past the 250-line head window), so the tail
-        // value supersedes the head; latestCwd and gitBranch likewise track a late switch.
-        if (fileLength > MetadataTailReadSize)
-        {
-            var (tailCwd, tailBranch, tailGoal, sawGoal) = await TryReadTailMetadataAsync(jsonlFile, cancellationToken);
-            latestCwd = tailCwd ?? latestCwd;
-            gitBranch = tailBranch ?? gitBranch;
-
-            if (sawGoal)
-            {
-                goal = tailGoal;
-            }
-        }
+        // value supersedes the head; latestCwd, gitBranch and the titles likewise track a late change.
+        var tail = fileLength > MetadataTailReadSize
+            ? await TryReadTailMetadataAsync(jsonlFile, cancellationToken)
+            : new TailMetadata();
 
         return new JsonlMetadata
         {
             Cwd = firstCwd,
-            LatestCwd = latestCwd ?? firstCwd,
-            GitBranch = gitBranch,
+            LatestCwd = tail.Cwd ?? latestCwd ?? firstCwd,
+            GitBranch = tail.GitBranch ?? gitBranch,
             Slug = slug,
             ParentSessionId = parentSessionId,
-            CustomTitle = customTitle ?? aiTitle ?? agentName,
-            Goal = goal,
+            CustomTitle = tail.CustomTitle ?? customTitle ?? tail.AiTitle ?? aiTitle ?? tail.AgentName ?? agentName,
+            Goal = tail.SawGoal ? tail.Goal : goal,
         };
     }
 
     /// <summary>
-    /// Reads the tail of a session JSONL file and returns the most recent cwd and git
-    /// branch values and the most recent /goal event found. <c>SawGoal</c> is true when any goal
-    /// event (set, met, or clear) appears in the tail, in which case <c>Goal</c> is
-    /// the value to apply (null for a met/cleared goal); false means the tail carries
-    /// no goal event and the head value should be kept.
+    /// Reads the tail of a session JSONL file and returns the most recent cwd, git branch,
+    /// titles and /goal event found. <c>SawGoal</c> is true when any goal event (set, met, or
+    /// clear) appears in the tail, in which case <c>Goal</c> is the value to apply (null for a
+    /// met/cleared goal); false means the tail carries no goal event and the head value should
+    /// be kept.
     /// </summary>
-    private static async Task<(string? Cwd, string? GitBranch, string? Goal, bool SawGoal)> TryReadTailMetadataAsync(
+    private static async Task<TailMetadata> TryReadTailMetadataAsync(
         string jsonlFile,
         CancellationToken cancellationToken)
     {
         try
         {
             // The window widens until it holds a line carrying a cwd: large bookkeeping lines
-            // at the end of a transcript would otherwise hide the latest cwd and branch.
+            // at the end of a transcript would otherwise hide the latest cwd and branch. It also
+            // widens until it holds a title, up to TitleTailReadSize: Claude Code re-appends its
+            // title lines so they stay that close to the end, and a transcript with no title
+            // must not be read all the way to the 1MB cap on every poll.
             var tailMetadata = await TranscriptTailReader.ScanAsync(
                 jsonlFile,
                 MetadataTailReadSize,
                 ScanTailMetadata,
-                metadata => metadata.Cwd is not null,
+                metadata => metadata.Cwd is not null && (metadata.HasTitle || metadata.CoversTitleWindow),
                 cancellationToken);
 
-            return tailMetadata;
+            return tailMetadata ?? new TailMetadata();
         }
         catch (IOException)
         {
             // Skip on error — tail scan is best-effort
-            return (null, null, null, false);
+            return new TailMetadata();
         }
     }
 
     /// <summary>
-    /// Scans a transcript tail newest-first for the most recent cwd, git branch and goal event.
+    /// Scans a transcript tail newest-first for the most recent cwd, git branch, titles and
+    /// goal event.
     /// </summary>
-    private static (string? Cwd, string? GitBranch, string? Goal, bool SawGoal) ScanTailMetadata(
-        string tail)
+    private static TailMetadata ScanTailMetadata(string tail)
     {
-        string? cwd = null;
-        string? gitBranch = null;
-        string? goal = null;
-        var sawGoal = false;
+        var metadata = new TailMetadata
+        {
+            // A window yields at most one character per byte, so more than half the title
+            // window in characters means the window read was at least TitleTailReadSize.
+            CoversTitleWindow = tail.Length > TitleTailReadSize / 2,
+        };
 
-        // Iterate newest-first so the first cwd/branch/goal event found is the most recent.
+        // Iterate newest-first so the first value of each kind found is the most recent.
         var lines = tail.Split('\n');
         for (var i = lines.Length - 1; i >= 0; i--)
         {
             var line = lines[i].TrimEnd('\r');
-            if (line.Length == 0 || line[0] != '{' || TranscriptTailReader.IsBookkeepingLine(line))
+            if (line.Length == 0 || line[0] != '{')
             {
                 continue;
             }
 
-            if (ApplyTailLine(line, ref cwd, ref gitBranch, ref goal, ref sawGoal))
+            // Title lines are bookkeeping, so they are matched before the bookkeeping skip.
+            if (TryApplyTailTitle(line, metadata) || TranscriptTailReader.IsBookkeepingLine(line))
+            {
+                continue;
+            }
+
+            if (ApplyTailLine(line, metadata))
             {
                 break;
             }
         }
 
-        return (cwd, gitBranch, goal, sawGoal);
+        return metadata;
     }
 
     /// <summary>
-    /// Fills in whichever of cwd, git branch and goal a newest-first tail line carries and is
-    /// still missing. Returns true once all three are known, so the scan can stop.
+    /// Fills in the title a newest-first tail line carries, when the line is a
+    /// <c>custom-title</c>, <c>ai-title</c> or <c>agent-name</c> entry and that kind is
+    /// still missing. Returns true for a title line, so the caller skips it.
     /// </summary>
-    private static bool ApplyTailLine(
+    private static bool TryApplyTailTitle(
         string line,
-        ref string? cwd,
-        ref string? gitBranch,
-        ref string? goal,
-        ref bool sawGoal)
+        TailMetadata metadata)
     {
+        string? kind = null;
+
+        foreach (var (prefix, entryType) in TitleLinePrefixes)
+        {
+            if (line.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                kind = entryType;
+                break;
+            }
+        }
+
+        if (kind is null)
+        {
+            return false;
+        }
+
         try
         {
             using var doc = JsonDocument.Parse(line);
             var root = doc.RootElement;
 
-            if (cwd is null && root.TryGetProperty("cwd", out var cwdEl) && !string.IsNullOrEmpty(cwdEl.GetString()))
+            switch (kind)
             {
-                cwd = cwdEl.GetString();
-            }
-
-            if (gitBranch is null && root.TryGetProperty("gitBranch", out var branchEl) && !string.IsNullOrEmpty(branchEl.GetString()))
-            {
-                gitBranch = branchEl.GetString();
-            }
-
-            if (!sawGoal && TryExtractGoalFromLine(root, out var goalValue))
-            {
-                goal = goalValue;
-                sawGoal = true;
+                case "custom-title":
+                    metadata.CustomTitle ??= ReadTitleValue(root, "customTitle");
+                    break;
+                case "ai-title":
+                    metadata.AiTitle ??= ReadTitleValue(root, "aiTitle");
+                    break;
+                default:
+                    metadata.AgentName ??= ReadTitleValue(root, "agentName");
+                    break;
             }
         }
         catch (JsonException)
@@ -1125,7 +1150,44 @@ public sealed class SessionService
             // Skip malformed lines
         }
 
-        return cwd is not null && gitBranch is not null && sawGoal;
+        return true;
+    }
+
+    /// <summary>
+    /// Fills in whichever of cwd, git branch and goal a newest-first tail line carries and is
+    /// still missing. Returns true once those and a title are known, so the scan can stop.
+    /// </summary>
+    private static bool ApplyTailLine(
+        string line,
+        TailMetadata metadata)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(line);
+            var root = doc.RootElement;
+
+            if (metadata.Cwd is null && root.TryGetProperty("cwd", out var cwdEl) && !string.IsNullOrEmpty(cwdEl.GetString()))
+            {
+                metadata.Cwd = cwdEl.GetString();
+            }
+
+            if (metadata.GitBranch is null && root.TryGetProperty("gitBranch", out var branchEl) && !string.IsNullOrEmpty(branchEl.GetString()))
+            {
+                metadata.GitBranch = branchEl.GetString();
+            }
+
+            if (!metadata.SawGoal && TryExtractGoalFromLine(root, out var goalValue))
+            {
+                metadata.Goal = goalValue;
+                metadata.SawGoal = true;
+            }
+        }
+        catch (JsonException)
+        {
+            // Skip malformed lines
+        }
+
+        return metadata.Cwd is not null && metadata.GitBranch is not null && metadata.SawGoal && metadata.HasTitle;
     }
 
     /// <summary>
@@ -1279,17 +1341,19 @@ public sealed class SessionService
         ref string? aiTitle,
         ref string? agentName)
     {
-        if (customTitle is null && entryType == "custom-title")
+        // Forward scan, last-write-wins within a kind: a renamed session or a regenerated
+        // ai-title shows its current value. A skipped value never erases an earlier one.
+        if (entryType == "custom-title")
         {
-            customTitle = ReadTitleValue(root, "customTitle");
+            customTitle = ReadTitleValue(root, "customTitle") ?? customTitle;
         }
-        else if (aiTitle is null && entryType == "ai-title")
+        else if (entryType == "ai-title")
         {
-            aiTitle = ReadTitleValue(root, "aiTitle");
+            aiTitle = ReadTitleValue(root, "aiTitle") ?? aiTitle;
         }
-        else if (agentName is null && entryType == "agent-name")
+        else if (entryType == "agent-name")
         {
-            agentName = ReadTitleValue(root, "agentName");
+            agentName = ReadTitleValue(root, "agentName") ?? agentName;
         }
     }
 
@@ -1805,5 +1869,31 @@ public sealed class SessionService
 
         // Prefix match for agent-specific plan variants (e.g., "my-slug-agent-1.md")
         return Directory.GetFiles(plansDir, $"{slug}*.md").Length > 0;
+    }
+
+    /// <summary>
+    /// What a newest-first transcript tail scan found: the latest cwd, git branch, goal event
+    /// and title of each kind.
+    /// </summary>
+    private sealed class TailMetadata
+    {
+        public string? Cwd { get; set; }
+
+        public string? GitBranch { get; set; }
+
+        public string? Goal { get; set; }
+
+        public bool SawGoal { get; set; }
+
+        public string? CustomTitle { get; set; }
+
+        public string? AiTitle { get; set; }
+
+        public string? AgentName { get; set; }
+
+        public bool CoversTitleWindow { get; init; }
+
+        public bool HasTitle
+            => CustomTitle is not null || AiTitle is not null || AgentName is not null;
     }
 }

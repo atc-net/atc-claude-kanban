@@ -540,6 +540,83 @@ public sealed class SessionServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task GetSessions_ShowsTheLatestAiTitle()
+    {
+        // Arrange — the ai-title is regenerated mid-run; a later value that is skipped
+        // (it starts with '<') must not erase the one before it.
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var projectDir = Path.Combine(tempDir, "projects", "proj");
+        Directory.CreateDirectory(projectDir);
+
+        var jsonl = string.Join(
+            "\n",
+            JsonSerializer.Serialize(new { type = "user", cwd = "/repo", message = new { role = "user", content = "Hi" } }),
+            JsonSerializer.Serialize(new { type = "ai-title", aiTitle = "First title" }),
+            JsonSerializer.Serialize(new { type = "ai-title", aiTitle = "Second title" }),
+            JsonSerializer.Serialize(new { type = "ai-title", aiTitle = "<command-name>" }));
+        await File.WriteAllTextAsync(Path.Combine(projectDir, "session-retitled.jsonl"), jsonl, cancellationToken);
+
+        var service = CreateService();
+
+        // Act
+        var sessions = await service.GetSessionsAsync(cancellationToken: cancellationToken);
+
+        // Assert
+        sessions.Should().ContainSingle().Which.Name.Should().Be("Second title");
+    }
+
+    [Fact]
+    public async Task GetSessions_KeepsTheCustomTitle_WhenALaterAiTitleFollows()
+    {
+        // Arrange
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var projectDir = Path.Combine(tempDir, "projects", "proj");
+        Directory.CreateDirectory(projectDir);
+
+        var jsonl = string.Join(
+            "\n",
+            JsonSerializer.Serialize(new { type = "user", cwd = "/repo", message = new { role = "user", content = "Hi" } }),
+            JsonSerializer.Serialize(new { type = "custom-title", customTitle = "My Rename" }),
+            JsonSerializer.Serialize(new { type = "ai-title", aiTitle = "Auto title" }));
+        await File.WriteAllTextAsync(Path.Combine(projectDir, "session-renamed-first.jsonl"), jsonl, cancellationToken);
+
+        var service = CreateService();
+
+        // Act
+        var sessions = await service.GetSessionsAsync(cancellationToken: cancellationToken);
+
+        // Assert
+        sessions.Should().ContainSingle().Which.Name.Should().Be("My Rename");
+    }
+
+    [Fact]
+    public async Task GetSessions_ShowsATitleWrittenLate_InALongTranscript()
+    {
+        // Arrange — the head holds the first title; the new one sits about 20KB from the end
+        // of a transcript of over 100KB, past the head scan and the first tail window.
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var projectDir = Path.Combine(tempDir, "projects", "proj");
+        Directory.CreateDirectory(projectDir);
+
+        var builder = new System.Text.StringBuilder();
+        builder.AppendLine(JsonSerializer.Serialize(new { type = "ai-title", aiTitle = "Old title" }));
+        AppendFillerLines(builder, 500);
+        builder.AppendLine(JsonSerializer.Serialize(new { type = "ai-title", aiTitle = "New title" }));
+        AppendFillerLines(builder, 100);
+
+        await File.WriteAllTextAsync(Path.Combine(projectDir, "session-late-title.jsonl"), builder.ToString(), cancellationToken);
+
+        var service = CreateService();
+
+        // Act
+        var sessions = await service.GetSessionsAsync(cancellationToken: cancellationToken);
+
+        // Assert
+        builder.Length.Should().BeGreaterThan(100_000);
+        sessions.Should().ContainSingle().Which.Name.Should().Be("New title");
+    }
+
+    [Fact]
     public async Task GetSessions_MarksAutoSelfTeamAsPlainSession()
     {
         // Arrange — recent Claude Code writes a single-member self-team (sole team-lead)
@@ -1301,6 +1378,17 @@ public sealed class SessionServiceTests : IDisposable
     }
 
     private static readonly DateTime StaleUtc = new(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
+    private static void AppendFillerLines(
+        System.Text.StringBuilder builder,
+        int count)
+    {
+        // About 200 bytes a line, each carrying a cwd.
+        for (var i = 0; i < count; i++)
+        {
+            builder.AppendLine(JsonSerializer.Serialize(new { type = "user", cwd = "/repo", message = new { role = "user", content = $"filler line {i} " + new string('.', 110) } }));
+        }
+    }
 
     private SessionService CreateService()
         => new(tempDir, cache, jsonSerializerOptions, subagentService, new SessionActivityService(tempDir, cache));

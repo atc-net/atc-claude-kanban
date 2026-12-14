@@ -559,6 +559,70 @@ public sealed class SessionActivityServiceTests : IDisposable
         compactions.Should().BeEmpty();
     }
 
+    [Fact]
+    public async Task HasTaskCreateAfter_ScansAgain_WhenTheTranscriptWasTrimmed()
+    {
+        // Arrange - a first scan finds no create and leaves a floor at the transcript's end.
+        // Claude Code then trims the transcript in place to below that floor and appends a
+        // TaskCreate: it lies under the old floor, so only a fresh scan can find it.
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var projectDir = Path.Combine(tempDir, "projects", "hash-trim");
+        Directory.CreateDirectory(projectDir);
+        var transcriptPath = Path.Combine(projectDir, "session-trim.jsonl");
+        var afterUtc = new DateTime(2026, 12, 1, 10, 0, 0, DateTimeKind.Utc);
+
+        var longTranscript = string.Join("\n", Enumerable.Range(1, 50).Select(minute => TextLine(afterUtc.AddMinutes(minute)))) + "\n";
+        await File.WriteAllTextAsync(transcriptPath, longTranscript, cancellationToken);
+
+        var service = new SessionActivityService(tempDir, cache);
+        var beforeTrim = await service.HasTaskCreateAfterAsync("session-trim", afterUtc, cancellationToken);
+
+        var trimmedTranscript = string.Join(
+            "\n",
+            TextLine(afterUtc.AddMinutes(60)),
+            TaskCreateUseLine(afterUtc.AddMinutes(61)),
+            TaskCreateResultLine(afterUtc.AddMinutes(61).AddSeconds(1)),
+            TextLine(afterUtc.AddMinutes(62))) + "\n";
+        await File.WriteAllTextAsync(transcriptPath, trimmedTranscript, cancellationToken);
+
+        // Act
+        var afterTrim = await service.HasTaskCreateAfterAsync("session-trim", afterUtc, cancellationToken);
+
+        // Assert
+        trimmedTranscript.Length.Should().BeLessThan(longTranscript.Length);
+        beforeTrim.Should().BeFalse();
+        afterTrim.Should().BeTrue();
+    }
+
+    private static string TextLine(DateTime timestampUtc)
+        => JsonSerializer.Serialize(new
+        {
+            type = "assistant",
+            timestamp = timestampUtc.ToString("O", CultureInfo.InvariantCulture),
+            message = new { role = "assistant", content = new[] { new { type = "text", text = "Working on it." } } },
+        });
+
+    private static string TaskCreateUseLine(DateTime timestampUtc)
+        => JsonSerializer.Serialize(new
+        {
+            type = "assistant",
+            timestamp = timestampUtc.ToString("O", CultureInfo.InvariantCulture),
+            message = new
+            {
+                role = "assistant",
+                content = new object[] { new { type = "tool_use", id = "toolu_create", name = "TaskCreate", input = new { subject = "Next" } } },
+            },
+        });
+
+    private static string TaskCreateResultLine(DateTime timestampUtc)
+        => JsonSerializer.Serialize(new
+        {
+            type = "user",
+            timestamp = timestampUtc.ToString("O", CultureInfo.InvariantCulture),
+            message = new { role = "user", content = new object[] { new { type = "tool_result", tool_use_id = "toolu_create", content = "Task #3 created successfully: Next" } } },
+            toolUseResult = new { task = new { id = "3", subject = "Next" } },
+        });
+
     private static string AssistantLine(
         string messageId,
         string model,
