@@ -12,21 +12,27 @@ public sealed class SessionActivityService
     private const double ThinkingThresholdSeconds = 15;
     private const double IdleThresholdSeconds = 60;
     private const string CostStatePrefix = "{\"type\":\"cost-state\"";
+    private const string CompactBoundaryMarker = "\"subtype\":\"compact_boundary\"";
 
     private readonly string claudeDir;
     private readonly IMemoryCache cache;
+    private readonly CompactPointTracker compactPointTracker;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SessionActivityService"/> class.
     /// </summary>
     /// <param name="claudeDir">Path to the ~/.claude directory.</param>
     /// <param name="cache">Memory cache for activity status.</param>
+    /// <param name="compactPointTracker">Learns where Claude Code compacts a conversation from the
+    /// compactions the usage scans find; a private one is used when none is given.</param>
     public SessionActivityService(
         string claudeDir,
-        IMemoryCache cache)
+        IMemoryCache cache,
+        CompactPointTracker? compactPointTracker = null)
     {
         this.claudeDir = claudeDir;
         this.cache = cache;
+        this.compactPointTracker = compactPointTracker ?? new CompactPointTracker();
     }
 
     /// <summary>
@@ -113,11 +119,23 @@ public sealed class SessionActivityService
             cached is not null &&
             cached.LastModifiedUtc == lastModifiedUtc)
         {
-            return cached.Usage;
+            return WithCompactPoint(cached.Usage);
         }
 
-        var usage = await AccumulateTokenUsageAsync(jsonlPath, cancellationToken);
+        var compactions = new List<CompactionSample>();
+        var usage = await AccumulateTokenUsageAsync(jsonlPath, compactions, cancellationToken);
+        compactPointTracker.Record(compactions);
         cache.Set(cacheKey, new CachedTokenUsage(usage, lastModifiedUtc), TimeSpan.FromSeconds(10));
+        return WithCompactPoint(usage);
+    }
+
+    /// <summary>
+    /// Sets the compaction point on every read rather than once per scan: it is learned across
+    /// all transcripts, so it can change while this transcript's cached usage stays the same.
+    /// </summary>
+    private SessionTokenUsage WithCompactPoint(SessionTokenUsage usage)
+    {
+        usage.CompactAtTokens = compactPointTracker.GetCompactPoint(usage.ContextModel);
         return usage;
     }
 
@@ -426,11 +444,12 @@ public sealed class SessionActivityService
 
     private static async Task<SessionTokenUsage> AccumulateTokenUsageAsync(
         string filePath,
+        List<CompactionSample> compactions,
         CancellationToken cancellationToken)
     {
         var perModel = new Dictionary<string, ModelAccumulator>(StringComparer.Ordinal);
         var seenMessageIds = new HashSet<string>(StringComparer.Ordinal);
-        long contextTokens = 0;
+        var latestTurn = new LatestTurn();
         string? lastCostStateLine = null;
 
         try
@@ -460,13 +479,21 @@ public sealed class SessionActivityService
                     continue;
                 }
 
+                // A compaction entry has no usage block, so it must be caught before the check below.
+                // The marker can also appear in a message that quotes one, which still counts below.
+                if (line.Contains(CompactBoundaryMarker, StringComparison.Ordinal) &&
+                    TryReadCompaction(line, latestTurn.Model, compactions))
+                {
+                    continue;
+                }
+
                 // Quick check: skip lines without "usage" to avoid parsing every line
                 if (!line.Contains("\"usage\"", StringComparison.Ordinal))
                 {
                     continue;
                 }
 
-                AccumulateFromLine(line, perModel, seenMessageIds, ref contextTokens);
+                AccumulateFromLine(line, perModel, seenMessageIds, latestTurn);
             }
         }
         catch (IOException)
@@ -474,7 +501,9 @@ public sealed class SessionActivityService
             // Return what we have
         }
 
-        var usage = BuildUsage(perModel, contextTokens);
+        var usage = BuildUsage(perModel, latestTurn.ContextTokens);
+        usage.ContextModel = latestTurn.Model;
+        usage.ContextWindowTokens = ContextWindowResolver.GetWindowTokens(latestTurn.Model, latestTurn.ContextTokens);
         usage.RecordedCostUsd = ReadRecordedCost(lastCostStateLine);
         return usage;
     }
@@ -576,7 +605,7 @@ public sealed class SessionActivityService
         string line,
         Dictionary<string, ModelAccumulator> perModel,
         HashSet<string> seenMessageIds,
-        ref long contextTokens)
+        LatestTurn latestTurn)
     {
         try
         {
@@ -627,7 +656,8 @@ public sealed class SessionActivityService
             var blockContext = blockInput + blockCacheRead + blockCacheCreation;
             if (blockContext > 0)
             {
-                contextTokens = blockContext;
+                latestTurn.ContextTokens = blockContext;
+                latestTurn.Model = model.Length == 0 ? null : model;
             }
         }
         catch (JsonException)
@@ -709,6 +739,77 @@ public sealed class SessionActivityService
         }
 
         return (input, output);
+    }
+
+    /// <summary>
+    /// Reads an automatic compaction from a <c>compact_boundary</c> entry and adds it to
+    /// <paramref name="compactions"/>, attributed to the model of the turn before it. A boundary
+    /// with no turn before it (the head of a successor transcript) is not added: its model is
+    /// unknown, and the transcript it was copied from records it with one.
+    /// </summary>
+    /// <param name="line">A line holding the <c>compact_boundary</c> marker.</param>
+    /// <param name="model">The model of the latest turn so far, or null.</param>
+    /// <param name="compactions">Receives the compaction.</param>
+    /// <returns>True when the line is a compaction entry, whether or not it was added.</returns>
+    internal static bool TryReadCompaction(
+        string line,
+        string? model,
+        List<CompactionSample> compactions)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(line);
+            var root = doc.RootElement;
+
+            if (!root.TryGetProperty("subtype", out var subtypeEl) ||
+                !subtypeEl.ValueEquals("compact_boundary"))
+            {
+                return false;
+            }
+
+            if (model is null ||
+                !root.TryGetProperty("compactMetadata", out var metadataEl) ||
+                metadataEl.ValueKind != JsonValueKind.Object ||
+                !metadataEl.TryGetProperty("trigger", out var triggerEl) ||
+                !triggerEl.ValueEquals("auto") ||
+                !root.TryGetProperty("timestamp", out var timestampEl) ||
+                !timestampEl.TryGetDateTimeOffset(out var timestamp))
+            {
+                return true;
+            }
+
+            var preTokens = ReadLong(metadataEl, "preTokens");
+            if (preTokens <= 0)
+            {
+                return true;
+            }
+
+            var key = string.Create(CultureInfo.InvariantCulture, $"{timestamp:O}|{preTokens}");
+
+            if (root.TryGetProperty("uuid", out var uuidEl) &&
+                uuidEl.ValueKind == JsonValueKind.String &&
+                uuidEl.GetString() is { Length: > 0 } uuid)
+            {
+                key = uuid;
+            }
+
+            compactions.Add(new CompactionSample(key, model, timestamp, preTokens));
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// The latest turn seen while scanning a transcript: its prompt size and its model.
+    /// </summary>
+    private sealed class LatestTurn
+    {
+        public long ContextTokens { get; set; }
+
+        public string? Model { get; set; }
     }
 
     private sealed class ModelAccumulator

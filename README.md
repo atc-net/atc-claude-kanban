@@ -21,7 +21,7 @@ Real-time Kanban dashboard for monitoring [Claude Code](https://docs.anthropic.c
 - 📌 **Session pinning** — pin sessions to a collapsible group at the top (persisted)
 - 🎯 **Activity status** — thinking/waiting/idle/error indicators per session, derived from JSONL
 - 🏁 **Session goals** — an active `/goal` condition surfaces as a card subtitle and in the session info modal
-- 🧮 **Context-window meter** — per-session bar showing how full the context window is (200K, or 1M inferred)
+- 🧮 **Context-window meter** — per-session bar showing how full the model's context window is, with a marker where Claude Code auto-compacts
 - 💰 **Token & cost tracking** — accumulated token usage and model-aware cost per session
 - 🔍 **Fuzzy search** — across sessions, tasks, descriptions, and project paths
 - 📓 **Scratchpad** — per-session notes with localStorage persistence and a sidebar badge
@@ -294,19 +294,19 @@ Sessions show real-time activity indicators in the sidebar:
 
 ### 💰 Token & Cost Tracking
 
-Each session shows accumulated token usage and estimated cost:
+Each session shows accumulated token usage and cost:
 
-- Token count (e.g., "45.9M tokens") and cost (e.g., "$76.19")
-- Color-coded by cost: green (<$0.50), yellow (<$2), orange (<$5), red (>=$5)
+- Token count (e.g., "45.9M tokens") and cost (e.g., "$76.19"). The cost is the figure Claude Code records for the session, which includes its subagents, when the transcript holds one; otherwise it is an estimate from list prices for the session's own transcript, shown with a `~`
+- Color-coded by cost: green (<$2), yellow (<$10), orange (<$25), red (>=$25)
 - Model-aware pricing from Anthropic's published list prices, covering the whole lineup — Fable and Mythos, Opus 4 through 5.5, Sonnet 4 through 5.5 and Haiku 3.5 through 5.5 — with each model's own input, cache-write, cache-read and output rate. Versions are priced apart where they differ: Opus 5.5 is $4/$20 while Opus 4.1 is $15/$75, and cache reads range from a tenth of input down to a fortieth on the newest models
 
 ### 🧮 Context Window & Usage
 
-Each session row shows a **context-window bar** — the latest turn's prompt size (input + cache) as a percentage of the model's window, color-coded green → amber → orange. The window size isn't recorded in the transcript, so it's inferred: 200K by default, or 1M once a session's context exceeds 200K.
+Each session row shows a **context-window bar** — the latest turn's prompt size (input + cache) as a percentage of the model's window. The window isn't recorded in the transcript, so it comes from the model id: 1M for current models, 200K for older ones such as Opus 4.5 and Sonnet 4.5. Claude Code compacts a conversation by itself well before a 1M window fills (on Opus 5.5, at about 367K), so once the dashboard has seen three automatic compactions on a model, the bar gets a thin **marker** where the next one is expected, learned from the latest ten. With a marker, the bar turns amber at 70% of the way to it and red past 90%; without one, the colour follows how full the window is.
 
 The **Session Usage** modal (pie-chart icon in the session info modal) breaks token usage and estimated cost down **by participant and model** — the lead session plus each subagent, grouped under counted "Lead sessions" / "Subagents" subheaders, with **input / output / cache-read / cache-write** columns per model. Each subagent also shows its **tool-count and active duration** (`· 42 tools · 151s`) from the completion record. Workflow-spawned agents are included and marked with a `⚙ workflow` badge; since the Workflow runtime writes no completion record, their tool count and duration are derived from their own transcript. A session that switches models mid-run (e.g. Opus 4.7 → 4.8) is priced per model and shown as separate rows. Handy for spotting, e.g., Explore subagents running on Haiku while the lead runs on Opus.
 
-> Cost is a list-price estimate from the per-message `usage` blocks in the transcript; it typically lands ~20–30% under Claude Code's own `/usage` (cache-creation tiering isn't recorded in the JSONL).
+> When the transcript holds Claude Code's own recorded cost, the total is that figure, and what it covers beyond the participants (title generation, compaction and other side calls) shows as an **Other calls** row. Otherwise the total is a list-price estimate from the per-message `usage` blocks, marked `~`, which lands about 5% under the recorded figure. Either way it is a list-price figure, not an actual charge.
 
 <p align="center">
   <img src="docs/usage-modal-dark.png" alt="Session usage modal with per-subagent model breakdown" width="900">

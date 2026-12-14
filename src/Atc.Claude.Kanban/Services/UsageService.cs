@@ -76,7 +76,7 @@ public sealed class UsageService
 
         if (lead.RecordedCostUsd is not { } recordedCost)
         {
-            return new UsageResponse(sessionId, lead.ContextTokens, rows, totalTokens, totalCost);
+            return ToResponse(sessionId, lead, rows, totalTokens, totalCost, costIsRecorded: false);
         }
 
         // Claude Code's own figure already includes every subagent, so it replaces the sum
@@ -88,8 +88,25 @@ public sealed class UsageService
             rows.Add(new UsageRow(OtherCallsLabel, "other", Model: null, TotalTokens: 0, otherCost, Models: []));
         }
 
-        return new UsageResponse(sessionId, lead.ContextTokens, rows, totalTokens, recordedCost, CostIsRecorded: true);
+        return ToResponse(sessionId, lead, rows, totalTokens, recordedCost, costIsRecorded: true);
     }
+
+    private static UsageResponse ToResponse(
+        string sessionId,
+        SessionTokenUsage lead,
+        List<UsageRow> rows,
+        long totalTokens,
+        double totalCost,
+        bool costIsRecorded)
+        => new(
+            sessionId,
+            lead.ContextTokens,
+            rows,
+            totalTokens,
+            totalCost,
+            costIsRecorded,
+            lead.ContextWindowTokens,
+            lead.CompactAtTokens);
 
     private static UsageRow ToRow(
         string label,

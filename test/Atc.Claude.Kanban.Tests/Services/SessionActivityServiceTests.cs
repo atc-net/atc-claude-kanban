@@ -410,6 +410,186 @@ public sealed class SessionActivityServiceTests : IDisposable
         => SessionActivityService.ReadRecordedCost(costStateLine).Should().Be(expected);
 
     [Fact]
+    public async Task GetTokenUsage_TakesTheWindowFromTheLatestTurnsModel()
+    {
+        // Arrange - the session moved from Haiku 4.5 to Opus 4.5 (both 200K), then a
+        // "<synthetic>" reply with an empty usage block, which is no turn of its own
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var projectDir = Path.Combine(tempDir, "projects", "hash-window");
+        Directory.CreateDirectory(projectDir);
+
+        await File.WriteAllTextAsync(
+            Path.Combine(projectDir, "session-win.jsonl"),
+            string.Join(
+                "\n",
+                AssistantLine("msg_w1", "claude-haiku-4-5-20251001", 50_000),
+                AssistantLine("msg_w2", "claude-opus-4-5-20251101", 80_000),
+                AssistantLine("msg_w3", "<synthetic>", 0)),
+            cancellationToken);
+
+        var service = new SessionActivityService(tempDir, cache);
+
+        // Act
+        var usage = await service.GetTokenUsageAsync("session-win", cancellationToken);
+
+        // Assert
+        usage.Should().NotBeNull();
+        usage!.ContextModel.Should().Be("claude-opus-4-5-20251101");
+        usage.ContextTokens.Should().Be(80_000);
+        usage.ContextWindowTokens.Should().Be(200_000);
+    }
+
+    [Fact]
+    public async Task GetTokenUsage_Uses1M_ForACurrentModel()
+    {
+        // Arrange
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var projectDir = Path.Combine(tempDir, "projects", "hash-window-1m");
+        Directory.CreateDirectory(projectDir);
+
+        await File.WriteAllTextAsync(
+            Path.Combine(projectDir, "session-1m.jsonl"),
+            AssistantLine("msg_1m", "claude-opus-5-5", 120_000),
+            cancellationToken);
+
+        var service = new SessionActivityService(tempDir, cache);
+
+        // Act
+        var usage = await service.GetTokenUsageAsync("session-1m", cancellationToken);
+
+        // Assert
+        usage!.ContextWindowTokens.Should().Be(1_000_000);
+        usage.CompactAtTokens.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task GetTokenUsage_LearnsTheCompactPointFromAutomaticCompactions()
+    {
+        // Arrange - three automatic compactions on Opus 5.5, a manual one (ignored), and one at
+        // the head of the transcript before any turn (its model is unknown, so ignored)
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var projectDir = Path.Combine(tempDir, "projects", "hash-compact");
+        Directory.CreateDirectory(projectDir);
+
+        await File.WriteAllTextAsync(
+            Path.Combine(projectDir, "session-cmp.jsonl"),
+            string.Join(
+                "\n",
+                BoundaryLine("u-head", "auto", 999_000, "2026-12-01T09:00:00Z"),
+                AssistantLine("msg_c1", "claude-opus-5-5", 300_000),
+                BoundaryLine("u-1", "auto", 360_000, "2026-12-01T10:00:00Z"),
+                BoundaryLine("u-2", "manual", 100_000, "2026-12-01T11:00:00Z"),
+                BoundaryLine("u-3", "auto", 380_000, "2026-12-01T12:00:00Z"),
+                BoundaryLine("u-4", "auto", 370_000, "2026-12-01T13:00:00Z"),
+                AssistantLine("msg_c2", "claude-opus-5-5", 60_000)),
+            cancellationToken);
+
+        var service = new SessionActivityService(tempDir, cache);
+
+        // Act - read twice; the second read comes from the cache and must not count them again
+        var first = await service.GetTokenUsageAsync("session-cmp", cancellationToken);
+        var second = await service.GetTokenUsageAsync("session-cmp", cancellationToken);
+
+        // Assert
+        first!.CompactAtTokens.Should().Be(370_000);
+        second!.CompactAtTokens.Should().Be(370_000);
+        second.ContextTokens.Should().Be(60_000);
+        second.TotalTokens.Should().Be(360_000);
+    }
+
+    [Fact]
+    public void TryReadCompaction_ReadsAnAutomaticCompaction()
+    {
+        // Arrange
+        var compactions = new List<CompactionSample>();
+
+        // Act
+        var isBoundary = SessionActivityService.TryReadCompaction(
+            BoundaryLine("u-auto", "auto", 367_000, "2026-12-01T10:00:00Z"),
+            "claude-opus-5-5",
+            compactions);
+
+        // Assert
+        isBoundary.Should().BeTrue();
+        compactions.Should().ContainSingle();
+        compactions[0].Key.Should().Be("u-auto");
+        compactions[0].Model.Should().Be("claude-opus-5-5");
+        compactions[0].PreTokens.Should().Be(367_000);
+        compactions[0].Timestamp.Should().Be(new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero));
+    }
+
+    [Fact]
+    public void TryReadCompaction_KeysOnTimeAndSize_WithoutAUuid()
+    {
+        // Arrange
+        var compactions = new List<CompactionSample>();
+        var line = JsonSerializer.Serialize(new
+        {
+            type = "system",
+            subtype = "compact_boundary",
+            timestamp = "2026-12-01T10:00:00Z",
+            compactMetadata = new { trigger = "auto", preTokens = 367_000 },
+        });
+
+        // Act
+        SessionActivityService.TryReadCompaction(line, "claude-opus-5-5", compactions);
+
+        // Assert
+        compactions.Should().ContainSingle();
+        compactions[0].Key.Should().Be("2026-12-01T10:00:00.0000000+00:00|367000");
+    }
+
+    [Fact]
+    public void TryReadCompaction_SkipsManualCompactions_AndLinesThatAreNotOne()
+    {
+        // Arrange
+        var compactions = new List<CompactionSample>();
+        var other = JsonSerializer.Serialize(new { type = "system", subtype = "something_else" });
+
+        // Act
+        var isManualBoundary = SessionActivityService.TryReadCompaction(
+            BoundaryLine("u-manual", "manual", 100_000, "2026-12-01T10:00:00Z"),
+            "claude-opus-5-5",
+            compactions);
+        var isOtherBoundary = SessionActivityService.TryReadCompaction(other, "claude-opus-5-5", compactions);
+
+        // Assert
+        isManualBoundary.Should().BeTrue();
+        isOtherBoundary.Should().BeFalse();
+        compactions.Should().BeEmpty();
+    }
+
+    private static string AssistantLine(
+        string messageId,
+        string model,
+        long cacheReadTokens)
+        => JsonSerializer.Serialize(new
+        {
+            type = "assistant",
+            message = new
+            {
+                id = messageId,
+                model,
+                content = new[] { new { type = "text", text = "ok" } },
+                usage = new { input_tokens = 0, output_tokens = 0, cache_read_input_tokens = cacheReadTokens },
+            },
+        });
+
+    private static string BoundaryLine(
+        string uuid,
+        string trigger,
+        long preTokens,
+        string timestamp)
+        => JsonSerializer.Serialize(new
+        {
+            type = "system",
+            subtype = "compact_boundary",
+            uuid,
+            timestamp,
+            compactMetadata = new { trigger, preTokens },
+        });
+
+    [Fact]
     public async Task GetTokenUsage_LeavesOutAModelWithNoTokens()
     {
         // Arrange - Claude Code writes some replies under the model "<synthetic>" with an
