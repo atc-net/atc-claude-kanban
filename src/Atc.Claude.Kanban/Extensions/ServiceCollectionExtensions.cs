@@ -101,9 +101,12 @@ public static class ServiceCollectionExtensions
             claudeDir,
             sp.GetRequiredService<IMemoryCache>()));
 
+        services.AddSingleton<CompactPointTracker>();
+
         services.AddSingleton(sp => new SessionActivityService(
             claudeDir,
-            sp.GetRequiredService<IMemoryCache>()));
+            sp.GetRequiredService<IMemoryCache>(),
+            sp.GetRequiredService<CompactPointTracker>()));
 
         services.AddSingleton(sp => new ToolStatsService(
             claudeDir,

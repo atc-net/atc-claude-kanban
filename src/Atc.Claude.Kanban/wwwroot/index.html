@@ -3790,10 +3790,19 @@
       margin-top: 6px;
     }
     .context-bar-track {
+      position: relative;
       height: 3px;
       background: var(--bg-hover);
       border-radius: 2px;
       overflow: hidden;
+    }
+    .context-bar-marker {
+      position: absolute;
+      top: 0;
+      width: 2px;
+      height: 100%;
+      margin-left: -1px;
+      background: var(--text-secondary);
     }
     .context-bar-fill {
       height: 100%;
@@ -5944,23 +5953,55 @@
       return `<span class="activity-badge ${activity}">${labels[activity] || activity}</span>`;
     }
 
-    // The JSONL doesn't record the model's context-window size, so infer it: a
-    // 200K-window session never exceeds 200K, so anything larger is a 1M-window session.
-    function contextWindowLimit(contextTokens) {
-      return contextTokens > 200000 ? 1000000 : 200000;
+    // The backend resolves the window from the model id (contextWindowTokens). Only when it is
+    // missing is it inferred: a 200K-window session never exceeds 200K, so anything larger is 1M.
+    function contextWindowLimit(usage) {
+      if (usage && usage.contextWindowTokens > 0) return usage.contextWindowTokens;
+      return ((usage && usage.contextTokens) || 0) > 200000 ? 1000000 : 200000;
+    }
+
+    function formatWindow(tokens) {
+      return tokens >= 1000000 ? `${+(tokens / 1000000).toFixed(1)}M` : `${Math.round(tokens / 1000)}k`;
+    }
+
+    // How full the context is, for the sidebar bar and the usage modal alike. The bar measures
+    // against the window, with a marker where Claude Code compacts by itself (compactAtTokens,
+    // learned from past compactions). With a marker, the colour warns as context nears it; without
+    // one, it follows the share of the window.
+    function contextGauge(usage) {
+      const ctx = (usage && usage.contextTokens) || 0;
+      const limit = contextWindowLimit(usage);
+      const compactAt = (usage && usage.compactAtTokens) || 0;
+      const pct = Math.min(100, Math.round((ctx / limit) * 100));
+      const hasMarker = compactAt > 0 && compactAt < limit;
+      let level;
+      if (hasMarker) {
+        const share = ctx / compactAt;
+        level = share > 0.9 ? 'ctx-high' : share >= 0.7 ? 'ctx-medium' : 'ctx-low';
+      } else {
+        level = pct >= 80 ? 'ctx-high' : pct >= 50 ? 'ctx-medium' : 'ctx-low';
+      }
+      const markerHtml = hasMarker
+        ? `<div class="context-bar-marker" style="left:${((compactAt / limit) * 100).toFixed(1)}%"></div>`
+        : '';
+      const compactNote = hasMarker ? ` · Auto-compact at ~${formatTokens(compactAt)}` : '';
+      return {
+        ctx,
+        limit,
+        pct,
+        level,
+        title: `Context window: ${ctx.toLocaleString()} of ${limit.toLocaleString()} tokens${compactNote}`,
+        trackHtml: `<div class="context-bar-track"><div class="context-bar-fill ${level}" style="width:${pct}%"></div>${markerHtml}</div>`,
+      };
     }
 
     function renderContextBar(tokenUsage) {
       const ctx = (tokenUsage && tokenUsage.contextTokens) || 0;
       if (ctx <= 0) return '';
-      const limit = contextWindowLimit(ctx);
-      const pct = Math.min(100, Math.round((ctx / limit) * 100));
-      const level = pct >= 80 ? 'ctx-high' : pct >= 50 ? 'ctx-medium' : 'ctx-low';
-      const k = ctx >= 1000 ? `${Math.round(ctx / 1000)}k` : String(ctx);
-      const limitLabel = limit >= 1000000 ? '1M' : '200k';
-      return `<div class="context-bar" title="Context window: ${ctx.toLocaleString()} of ${limit.toLocaleString()} tokens">
-        <div class="context-bar-track"><div class="context-bar-fill ${level}" style="width:${pct}%"></div></div>
-        <div class="context-bar-label"><span class="${level}">${pct}%</span> · ${k}/${limitLabel}</div>
+      const gauge = contextGauge(tokenUsage);
+      return `<div class="context-bar" title="${gauge.title}">
+        ${gauge.trackHtml}
+        <div class="context-bar-label"><span class="${gauge.level}">${gauge.pct}%</span> · ${formatTokens(ctx)}/${formatWindow(gauge.limit)}</div>
       </div>`;
     }
 
@@ -8010,12 +8051,10 @@
       const ctx = data.contextTokens || 0;
       let ctxHtml = '';
       if (ctx > 0) {
-        const limit = contextWindowLimit(ctx);
-        const pct = Math.min(100, Math.round((ctx / limit) * 100));
-        const level = pct >= 80 ? 'ctx-high' : pct >= 50 ? 'ctx-medium' : 'ctx-low';
-        ctxHtml = `<div class="usage-context">
-          <div class="usage-context-head">Context now <span class="${level}">${pct}%</span> · ${formatTokens(ctx)} / ${limit >= 1000000 ? '1M' : '200k'}</div>
-          <div class="context-bar-track"><div class="context-bar-fill ${level}" style="width:${pct}%"></div></div>
+        const gauge = contextGauge(data);
+        ctxHtml = `<div class="usage-context" title="${gauge.title}">
+          <div class="usage-context-head">Context now <span class="${gauge.level}">${gauge.pct}%</span> · ${formatTokens(ctx)} / ${formatWindow(gauge.limit)}</div>
+          ${gauge.trackHtml}
         </div>`;
       }
       const allRows = data.rows || [];

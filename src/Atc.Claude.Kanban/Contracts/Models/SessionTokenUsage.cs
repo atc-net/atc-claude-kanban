@@ -46,6 +46,31 @@ public sealed class SessionTokenUsage
     public long ContextTokens { get; set; }
 
     /// <summary>
+    /// Gets or sets the model that sent the most recent turn (the turn behind
+    /// <see cref="ContextTokens"/>), or null when the transcript has none.
+    /// </summary>
+    [JsonPropertyName("contextModel")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ContextModel { get; set; }
+
+    /// <summary>
+    /// Gets or sets the context-window size of <see cref="ContextModel"/>, in tokens
+    /// (see <see cref="ContextWindowResolver"/>).
+    /// </summary>
+    [JsonPropertyName("contextWindowTokens")]
+    public long ContextWindowTokens { get; set; }
+
+    /// <summary>
+    /// Gets or sets the context size at which Claude Code is expected to compact the
+    /// conversation by itself, learned from past automatic compactions on
+    /// <see cref="ContextModel"/> (see <see cref="CompactPointTracker"/>), or null while too
+    /// few have been seen.
+    /// </summary>
+    [JsonPropertyName("compactAtTokens")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? CompactAtTokens { get; set; }
+
+    /// <summary>
     /// Gets or sets the estimated cost in USD.
     /// </summary>
     [JsonPropertyName("costUsd")]
